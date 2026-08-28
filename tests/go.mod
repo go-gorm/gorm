@@ -1,8 +1,9 @@
 module gorm.io/gorm/tests
 
-go 1.24.0
+go 1.25
 
 require (
+	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/google/uuid v1.6.0
 	github.com/jinzhu/now v1.1.5
 	github.com/lib/pq v1.10.9
