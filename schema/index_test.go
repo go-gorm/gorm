@@ -273,3 +273,43 @@ func CheckIndices(t *testing.T, expected, actual []*schema.Index) {
 		})
 	}
 }
+
+func TestParseIndexesCached(t *testing.T) {
+	user, err := schema.Parse(&UserIndex{}, &sync.Map{}, schema.NamingStrategy{})
+	if err != nil {
+		t.Fatalf("failed to parse user index, got error %v", err)
+	}
+
+	var wg sync.WaitGroup
+	results := make([][]*schema.Index, 8)
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i] = user.ParseIndexes()
+		}(i)
+	}
+	wg.Wait()
+
+	for _, indexes := range results {
+		if len(indexes) == 0 || &indexes[0] != &results[0][0] {
+			t.Fatalf("expected ParseIndexes to return the cached result")
+		}
+	}
+
+	if idx := user.LookIndex("idx_name"); idx == nil || idx != user.LookIndex("idx_name") {
+		t.Fatalf("expected LookIndex to use the cached indexes, got %v", idx)
+	}
+}
+
+func BenchmarkLookIndex(b *testing.B) {
+	user, err := schema.Parse(&UserIndex{}, &sync.Map{}, schema.NamingStrategy{})
+	if err != nil {
+		b.Fatalf("failed to parse user index, got error %v", err)
+	}
+
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		user.LookIndex("idx_name")
+	}
+}

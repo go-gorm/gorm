@@ -26,8 +26,17 @@ type IndexOption struct {
 	Priority   int
 }
 
-// ParseIndexes parse schema indexes
+// ParseIndexes parse schema indexes, the result is computed once and cached on the schema.
+// The returned indexes are shared, callers must not modify them.
 func (schema *Schema) ParseIndexes() []*Index {
+	schema.indexesOnce.Do(func() {
+		schema.indexes = schema.parseIndexes()
+	})
+	return schema.indexes
+}
+
+//nolint:cyclop
+func (schema *Schema) parseIndexes() []*Index {
 	indexesByName := map[string]*Index{}
 	indexes := []*Index{}
 
@@ -79,8 +88,7 @@ func (schema *Schema) ParseIndexes() []*Index {
 
 func (schema *Schema) LookIndex(name string) *Index {
 	if schema != nil {
-		indexes := schema.ParseIndexes()
-		for _, index := range indexes {
+		for _, index := range schema.ParseIndexes() {
 			if index.Name == name {
 				return index
 			}

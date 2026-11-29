@@ -59,6 +59,8 @@ type Schema struct {
 	initialized               chan struct{}
 	namer                     Namer
 	cacheStore                *sync.Map
+	indexesOnce               sync.Once
+	indexes                   []*Index
 }
 
 func (schema *Schema) String() string {
