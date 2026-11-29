@@ -14,7 +14,17 @@ import (
 	. "gorm.io/gorm/utils/tests"
 )
 
+func updateTestDB() *gorm.DB {
+	// Advance past the database timestamp resolution without waiting for wall time.
+	now := DB.NowFunc()
+	return DB.Session(&gorm.Session{NowFunc: func() time.Time {
+		now = now.Add(time.Second)
+		return now
+	}})
+}
+
 func TestUpdate(t *testing.T) {
+	db := updateTestDB()
 	var (
 		users = []*User{
 			GetUser("update-1", Config{}),
@@ -34,18 +44,18 @@ func TestUpdate(t *testing.T) {
 
 	checkOtherData := func(name string) {
 		var first, last User
-		if err := DB.Where("id = ?", users[0].ID).First(&first).Error; err != nil {
+		if err := db.Where("id = ?", users[0].ID).First(&first).Error; err != nil {
 			t.Errorf("errors happened when query before user: %v", err)
 		}
 		CheckUser(t, first, *users[0])
 
-		if err := DB.Where("id = ?", users[2].ID).First(&last).Error; err != nil {
+		if err := db.Where("id = ?", users[2].ID).First(&last).Error; err != nil {
 			t.Errorf("errors happened when query after user: %v", err)
 		}
 		CheckUser(t, last, *users[2])
 	}
 
-	if err := DB.Create(&users).Error; err != nil {
+	if err := db.Create(&users).Error; err != nil {
 		t.Fatalf("errors happened when create: %v", err)
 	} else if user.ID == 0 {
 		t.Fatalf("user's primary value should not zero, %v", user.ID)
@@ -54,7 +64,7 @@ func TestUpdate(t *testing.T) {
 	}
 	lastUpdatedAt = user.UpdatedAt
 
-	if err := DB.Model(user).Update("Age", 10).Error; err != nil {
+	if err := db.Model(user).Update("Age", 10).Error; err != nil {
 		t.Errorf("errors happened when update: %v", err)
 	} else if user.Age != 10 {
 		t.Errorf("Age should equals to 10, but got %v", user.Age)
@@ -63,14 +73,14 @@ func TestUpdate(t *testing.T) {
 	checkOtherData("Update")
 
 	var result User
-	if err := DB.Where("id = ?", user.ID).First(&result).Error; err != nil {
+	if err := db.Where("id = ?", user.ID).First(&result).Error; err != nil {
 		t.Errorf("errors happened when query: %v", err)
 	} else {
 		CheckUser(t, result, *user)
 	}
 
 	values := map[string]interface{}{"Active": true, "age": 5}
-	if res := DB.Model(user).Updates(values); res.Error != nil {
+	if res := db.Model(user).Updates(values); res.Error != nil {
 		t.Errorf("errors happened when update: %v", res.Error)
 	} else if res.RowsAffected != 1 {
 		t.Errorf("rows affected should be 1, but got : %v", res.RowsAffected)
@@ -83,13 +93,13 @@ func TestUpdate(t *testing.T) {
 	checkOtherData("Updates with map")
 
 	var result2 User
-	if err := DB.Where("id = ?", user.ID).First(&result2).Error; err != nil {
+	if err := db.Where("id = ?", user.ID).First(&result2).Error; err != nil {
 		t.Errorf("errors happened when query: %v", err)
 	} else {
 		CheckUser(t, result2, *user)
 	}
 
-	if err := DB.Model(user).Updates(User{Age: 2}).Error; err != nil {
+	if err := db.Model(user).Updates(User{Age: 2}).Error; err != nil {
 		t.Errorf("errors happened when update: %v", err)
 	} else if user.Age != 2 {
 		t.Errorf("Age should equals to 2, but got %v", user.Age)
@@ -98,7 +108,7 @@ func TestUpdate(t *testing.T) {
 	checkOtherData("Updates with struct")
 
 	var result3 User
-	if err := DB.Where("id = ?", user.ID).First(&result3).Error; err != nil {
+	if err := db.Where("id = ?", user.ID).First(&result3).Error; err != nil {
 		t.Errorf("errors happened when query: %v", err)
 	} else {
 		CheckUser(t, result3, *user)
@@ -106,7 +116,7 @@ func TestUpdate(t *testing.T) {
 
 	user.Active = false
 	user.Age = 1
-	if err := DB.Save(user).Error; err != nil {
+	if err := db.Save(user).Error; err != nil {
 		t.Errorf("errors happened when update: %v", err)
 	} else if user.Age != 1 {
 		t.Errorf("Age should equals to 1, but got %v", user.Age)
@@ -117,32 +127,33 @@ func TestUpdate(t *testing.T) {
 	checkOtherData("Save")
 
 	var result4 User
-	if err := DB.Where("id = ?", user.ID).First(&result4).Error; err != nil {
+	if err := db.Where("id = ?", user.ID).First(&result4).Error; err != nil {
 		t.Errorf("errors happened when query: %v", err)
 	} else {
 		CheckUser(t, result4, *user)
 	}
 
-	if rowsAffected := DB.Model([]User{result4}).Where("age > 0").Update("name", "jinzhu").RowsAffected; rowsAffected != 1 {
+	if rowsAffected := db.Model([]User{result4}).Where("age > 0").Update("name", "jinzhu").RowsAffected; rowsAffected != 1 {
 		t.Errorf("should only update one record, but got %v", rowsAffected)
 	}
 
-	if rowsAffected := DB.Model(users).Where("age > 0").Update("name", "jinzhu").RowsAffected; rowsAffected != 3 {
+	if rowsAffected := db.Model(users).Where("age > 0").Update("name", "jinzhu").RowsAffected; rowsAffected != 3 {
 		t.Errorf("should only update one record, but got %v", rowsAffected)
 	}
 }
 
 func TestUpdates(t *testing.T) {
+	db := updateTestDB()
 	users := []*User{
 		GetUser("updates_01", Config{}),
 		GetUser("updates_02", Config{}),
 	}
 
-	DB.Create(&users)
+	db.Create(&users)
 	lastUpdatedAt := users[0].UpdatedAt
 
 	// update with map
-	if res := DB.Model(users[0]).Updates(map[string]interface{}{"name": "updates_01_newname", "age": 100}); res.Error != nil || res.RowsAffected != 1 {
+	if res := db.Model(users[0]).Updates(map[string]interface{}{"name": "updates_01_newname", "age": 100}); res.Error != nil || res.RowsAffected != 1 {
 		t.Errorf("Failed to update users")
 	}
 
@@ -156,17 +167,16 @@ func TestUpdates(t *testing.T) {
 
 	// user2 should not be updated
 	var user1, user2 User
-	DB.First(&user1, users[0].ID)
-	DB.First(&user2, users[1].ID)
+	db.First(&user1, users[0].ID)
+	db.First(&user2, users[1].ID)
 	CheckUser(t, user1, *users[0])
 	CheckUser(t, user2, *users[1])
 
 	// update with struct
-	time.Sleep(1 * time.Second)
-	DB.Table("users").Where("name in ?", []string{users[1].Name}).Updates(User{Name: "updates_02_newname"})
+	db.Table("users").Where("name in ?", []string{users[1].Name}).Updates(User{Name: "updates_02_newname"})
 
 	var user3 User
-	if err := DB.First(&user3, "name = ?", "updates_02_newname").Error; err != nil {
+	if err := db.First(&user3, "name = ?", "updates_02_newname").Error; err != nil {
 		t.Errorf("User2's name should be updated")
 	}
 
@@ -175,11 +185,11 @@ func TestUpdates(t *testing.T) {
 	}
 
 	// update with gorm exprs
-	if err := DB.Model(&user3).Updates(map[string]interface{}{"age": gorm.Expr("age + ?", 100)}).Error; err != nil {
+	if err := db.Model(&user3).Updates(map[string]interface{}{"age": gorm.Expr("age + ?", 100)}).Error; err != nil {
 		t.Errorf("Not error should happen when updating with gorm expr, but got %v", err)
 	}
 	var user4 User
-	DB.First(&user4, user3.ID)
+	db.First(&user4, user3.ID)
 
 	user3.Age += 100
 	AssertObjEqual(t, user4, user3, "UpdatedAt", "Age")
