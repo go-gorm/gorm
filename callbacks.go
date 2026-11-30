@@ -2,6 +2,7 @@ package gorm
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
@@ -95,7 +96,24 @@ func (p *processor) Execute(db *DB) *DB {
 
 	if db.DefaultContextTimeout > 0 {
 		if _, ok := stmt.Context.Deadline(); !ok {
-			stmt.Context, _ = context.WithTimeout(stmt.Context, db.DefaultContextTimeout)
+			originalContext := stmt.Context
+			var cancel context.CancelFunc
+			stmt.Context, cancel = context.WithTimeout(stmt.Context, db.DefaultContextTimeout)
+			defer func() {
+				// A chained *DB (clone == 0) reuses this Statement, so putting the
+				// per-operation deadline back would make the next call skip its own
+				// timeout and query with this canceled context. Restore the caller's
+				// context before releasing the timer.
+				stmt.Context = originalContext
+				// Rows and Row hand the caller a database/sql result that is read after the
+				// callbacks return; only an operation whose destination is already scanned can
+				// release the timer here without cancelling a live read.
+				switch stmt.Dest.(type) {
+				case *sql.Rows, *sql.Row:
+					return
+				}
+				cancel()
+			}()
 		}
 	}
 
