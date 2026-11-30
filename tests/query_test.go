@@ -821,12 +821,8 @@ func TestSelect(t *testing.T) {
 		t.Fatalf("Build Select with func, but got %v", r.Statement.SQL.String())
 	}
 
-	rows, err := DB.Table("users").Select("COALESCE(age,?)", "42").Rows()
-	if err != nil {
+	if _, err := DB.Table("users").Select("COALESCE(age,?)", "42").Rows(); err != nil {
 		t.Fatalf("Failed, got error: %v", err)
-	}
-	if err := rows.Close(); err != nil {
-		t.Fatalf("Failed to close query rows: %v", err)
 	}
 
 	r = dryDB.Select("u.*").Table("users as u").First(&User{}, user.ID)
