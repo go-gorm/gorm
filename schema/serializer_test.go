@@ -4,9 +4,37 @@ import (
 	"context"
 	"math"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 )
+
+func TestSerializerScanCopiesDriverBytes(t *testing.T) {
+	type record struct {
+		Settings map[string]string `gorm:"serializer:json"`
+	}
+
+	var got record
+	s, err := Parse(&got, &sync.Map{}, NamingStrategy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := s.LookUpField("Settings")
+	scanner := field.NewValuePool.Get().(*serializer)
+	raw := []byte(`{"theme":"dark"}`)
+	if err := scanner.Scan(raw); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate the driver reusing its buffer before GORM sets the field.
+	raw[0] = '!'
+	if err := field.Set(context.Background(), reflect.ValueOf(&got).Elem(), scanner); err != nil {
+		t.Fatalf("setting the JSON field after buffer reuse: %v", err)
+	}
+	if got.Settings["theme"] != "dark" {
+		t.Fatalf("Settings = %v, want map[theme:dark]", got.Settings)
+	}
+}
 
 func TestUnixSecondSerializer_Value(t *testing.T) {
 	var (

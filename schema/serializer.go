@@ -50,6 +50,12 @@ type serializer struct {
 
 // Scan implements sql.Scanner interface
 func (s *serializer) Scan(value interface{}) error {
+	// The driver can reuse the buffer before GORM decodes the field.
+	if data, ok := value.([]byte); ok && data != nil {
+		buf := make([]byte, len(data))
+		copy(buf, data)
+		value = buf
+	}
 	s.value = value
 	return nil
 }
