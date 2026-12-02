@@ -4,9 +4,60 @@ import (
 	"context"
 	"math"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 )
+
+func TestSerializerScanCopiesDriverBytes(t *testing.T) {
+	type record struct {
+		Settings map[string]string `gorm:"serializer:json"`
+	}
+
+	var got record
+	s, err := Parse(&got, &sync.Map{}, NamingStrategy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := s.LookUpField("Settings")
+	scanner := field.NewValuePool.Get().(*serializer)
+	raw := []byte(`{"theme":"dark"}`)
+	if err := scanner.Scan(raw); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate the driver reusing its buffer before GORM sets the field.
+	raw[0] = '!'
+	if err := field.Set(context.Background(), reflect.ValueOf(&got).Elem(), scanner); err != nil {
+		t.Fatalf("setting the JSON field after buffer reuse: %v", err)
+	}
+	if got.Settings["theme"] != "dark" {
+		t.Fatalf("Settings = %v, want map[theme:dark]", got.Settings)
+	}
+}
+
+func TestSerializerScanPreservesNilAndEmptyValues(t *testing.T) {
+	tests := []struct {
+		name  string
+		value interface{}
+	}{
+		{name: "null", value: nil},
+		{name: "nil bytes", value: []byte(nil)},
+		{name: "empty bytes", value: []byte{}},
+		{name: "string", value: "value"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var scanner serializer
+			if err := scanner.Scan(tt.value); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(scanner.value, tt.value) {
+				t.Fatalf("scanned value = %#v, want %#v", scanner.value, tt.value)
+			}
+		})
+	}
+}
 
 func TestUnixSecondSerializer_Value(t *testing.T) {
 	var (
