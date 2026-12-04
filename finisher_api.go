@@ -722,7 +722,7 @@ func (db *DB) Commit() *DB {
 	return db
 }
 
-// Rollback rollbacks the changes in a transaction
+// Rollback rolls back the changes in a transaction
 func (db *DB) Rollback() *DB {
 	if committer, ok := db.Statement.ConnPool.(TxCommitter); ok && committer != nil {
 		if !reflect.ValueOf(committer).IsNil() {
