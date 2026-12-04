@@ -188,9 +188,9 @@ func (not NotConditions) Build(builder Builder) {
 				negationBuilder.NegationBuild(builder)
 			} else {
 				builder.WriteString("NOT ")
-				e, wrapInParentheses := c.(Expr)
+				sql, wrapInParentheses := rawSQL(c)
 				if wrapInParentheses {
-					sql := strings.ToUpper(e.SQL)
+					sql = strings.ToUpper(sql)
 					if wrapInParentheses = strings.Contains(sql, AndWithSpace) || strings.Contains(sql, OrWithSpace); wrapInParentheses {
 						builder.WriteByte('(')
 					}
@@ -223,9 +223,9 @@ func (not NotConditions) Build(builder Builder) {
 				}
 			}
 
-			e, wrapInParentheses := c.(Expr)
+			sql, wrapInParentheses := rawSQL(c)
 			if wrapInParentheses {
-				sql := strings.ToUpper(e.SQL)
+				sql = strings.ToUpper(sql)
 				if wrapInParentheses = strings.Contains(sql, AndWithSpace) || strings.Contains(sql, OrWithSpace); wrapInParentheses {
 					builder.WriteByte('(')
 				}
@@ -242,4 +242,16 @@ func (not NotConditions) Build(builder Builder) {
 			builder.WriteByte(')')
 		}
 	}
+}
+
+// rawSQL returns the SQL of a raw condition (Expr or NamedExpr), so that a
+// negated one containing AND/OR can be wrapped in parentheses.
+func rawSQL(expr Expression) (string, bool) {
+	switch e := expr.(type) {
+	case Expr:
+		return e.SQL, true
+	case NamedExpr:
+		return e.SQL, true
+	}
+	return "", false
 }

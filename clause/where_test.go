@@ -129,6 +129,21 @@ func TestWhere(t *testing.T) {
 			"SELECT * FROM `users` WHERE NOT ((`users`.`id` = ? AND `age` > ?) OR `score` < ?)",
 			[]interface{}{"1", 18, 100},
 		},
+		{
+			[]clause.Interface{clause.Select{}, clause.From{}, clause.Where{
+				Exprs: []clause.Expression{clause.Not(clause.NamedExpr{SQL: "`score` <= @n OR `age` <= @n", Vars: []interface{}{map[string]interface{}{"n": 60}}})},
+			}},
+			"SELECT * FROM `users` WHERE NOT (`score` <= ? OR `age` <= ?)",
+			[]interface{}{60, 60},
+		},
+		{
+			[]clause.Interface{clause.Select{}, clause.From{}, clause.Where{
+				Exprs: []clause.Expression{clause.Not(clause.Eq{Column: clause.PrimaryColumn, Value: "1"},
+					clause.NamedExpr{SQL: "`score` <= @n OR `age` <= @n", Vars: []interface{}{map[string]interface{}{"n": 60}}})},
+			}},
+			"SELECT * FROM `users` WHERE (`users`.`id` <> ? AND NOT (`score` <= ? OR `age` <= ?))",
+			[]interface{}{"1", 60, 60},
+		},
 	}
 
 	for idx, result := range results {
