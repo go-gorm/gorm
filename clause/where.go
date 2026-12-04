@@ -188,9 +188,12 @@ func (not NotConditions) Build(builder Builder) {
 				negationBuilder.NegationBuild(builder)
 			} else {
 				builder.WriteString("NOT ")
-				wrapInParentheses := rawSQLHasAndOr(c)
+				sql, wrapInParentheses := rawSQL(c)
 				if wrapInParentheses {
-					builder.WriteByte('(')
+					sql = strings.ToUpper(sql)
+					if wrapInParentheses = strings.Contains(sql, AndWithSpace) || strings.Contains(sql, OrWithSpace); wrapInParentheses {
+						builder.WriteByte('(')
+					}
 				}
 
 				c.Build(builder)
@@ -220,9 +223,12 @@ func (not NotConditions) Build(builder Builder) {
 				}
 			}
 
-			wrapInParentheses := rawSQLHasAndOr(c)
+			sql, wrapInParentheses := rawSQL(c)
 			if wrapInParentheses {
-				builder.WriteByte('(')
+				sql = strings.ToUpper(sql)
+				if wrapInParentheses = strings.Contains(sql, AndWithSpace) || strings.Contains(sql, OrWithSpace); wrapInParentheses {
+					builder.WriteByte('(')
+				}
 			}
 
 			c.Build(builder)
@@ -238,19 +244,14 @@ func (not NotConditions) Build(builder Builder) {
 	}
 }
 
-// rawSQLHasAndOr reports whether expr is a raw SQL condition (Expr or
-// NamedExpr) containing AND/OR, which must be wrapped in parentheses when
-// negated so that NOT applies to the whole condition.
-func rawSQLHasAndOr(expr Expression) bool {
-	var sql string
+// rawSQL returns the SQL of a raw condition (Expr or NamedExpr), so that a
+// negated one containing AND/OR can be wrapped in parentheses.
+func rawSQL(expr Expression) (string, bool) {
 	switch e := expr.(type) {
 	case Expr:
-		sql = e.SQL
+		return e.SQL, true
 	case NamedExpr:
-		sql = e.SQL
-	default:
-		return false
+		return e.SQL, true
 	}
-	sql = strings.ToUpper(sql)
-	return strings.Contains(sql, AndWithSpace) || strings.Contains(sql, OrWithSpace)
+	return "", false
 }
