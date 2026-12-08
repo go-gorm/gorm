@@ -453,6 +453,11 @@ func (db *DB) Delete(value interface{}, conds ...interface{}) (tx *DB) {
 
 func (db *DB) Count(count *int64) (tx *DB) {
 	tx = db.getInstance()
+	if _, ok := tx.Statement.Clauses["UNION"]; ok {
+		// count the combined result, SELECT count(*) FROM (... UNION ...) AS union_count
+		return tx.Session(&Session{NewDB: true}).Table("(?) AS union_count", tx).Count(count)
+	}
+
 	if tx.Statement.Model == nil {
 		tx.Statement.Model = tx.Statement.Dest
 		defer func() {
