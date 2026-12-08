@@ -128,7 +128,7 @@ func (db *DB) Save(value interface{}) (tx *DB) {
 
 // First finds the first record ordered by primary key, matching given conditions conds
 func (db *DB) First(dest interface{}, conds ...interface{}) (tx *DB) {
-	tx = db.Limit(1).Order(clause.OrderByColumn{
+	tx = db.unionAsTable(dest).Limit(1).Order(clause.OrderByColumn{
 		Column: clause.Column{Table: clause.CurrentTable, Name: clause.PrimaryKey},
 	})
 	if len(conds) > 0 {
@@ -143,7 +143,7 @@ func (db *DB) First(dest interface{}, conds ...interface{}) (tx *DB) {
 
 // Take finds the first record returned by the database in no specified order, matching given conditions conds
 func (db *DB) Take(dest interface{}, conds ...interface{}) (tx *DB) {
-	tx = db.Limit(1)
+	tx = db.unionAsTable(dest).Limit(1)
 	if len(conds) > 0 {
 		if exprs := tx.Statement.BuildCondition(conds[0], conds[1:]...); len(exprs) > 0 {
 			tx.Statement.AddClause(clause.Where{Exprs: exprs})
@@ -156,7 +156,7 @@ func (db *DB) Take(dest interface{}, conds ...interface{}) (tx *DB) {
 
 // Last finds the last record ordered by primary key, matching given conditions conds
 func (db *DB) Last(dest interface{}, conds ...interface{}) (tx *DB) {
-	tx = db.Limit(1).Order(clause.OrderByColumn{
+	tx = db.unionAsTable(dest).Limit(1).Order(clause.OrderByColumn{
 		Column: clause.Column{Table: clause.CurrentTable, Name: clause.PrimaryKey},
 		Desc:   true,
 	})
@@ -172,7 +172,7 @@ func (db *DB) Last(dest interface{}, conds ...interface{}) (tx *DB) {
 
 // Find finds all records matching given conditions conds
 func (db *DB) Find(dest interface{}, conds ...interface{}) (tx *DB) {
-	tx = db.getInstance()
+	tx = db.unionAsTable(dest)
 	if len(conds) > 0 {
 		if exprs := tx.Statement.BuildCondition(conds[0], conds[1:]...); len(exprs) > 0 {
 			tx.Statement.AddClause(clause.Where{Exprs: exprs})
@@ -185,7 +185,7 @@ func (db *DB) Find(dest interface{}, conds ...interface{}) (tx *DB) {
 // FindInBatches finds all records in batches of batchSize
 func (db *DB) FindInBatches(dest interface{}, batchSize int, fc func(tx *DB, batch int) error) *DB {
 	var (
-		tx = db.Order(clause.OrderByColumn{
+		tx = db.unionAsTable(dest).Order(clause.OrderByColumn{
 			Column: clause.Column{Table: clause.CurrentTable, Name: clause.PrimaryKey},
 		}).Session(&Session{})
 		queryDB      = tx
@@ -252,6 +252,66 @@ func (db *DB) FindInBatches(dest interface{}, batchSize int, fc func(tx *DB, bat
 	}
 
 	tx.RowsAffected = rowsAffected
+	return tx
+}
+
+// unionAsTable moves a query having UNION into a derived table named after the current table, so the
+// conditions, orders and limits added by finishers (e.g. primary key) apply to the combined result:
+//
+//	SELECT * FROM (SELECT * FROM `users` WHERE ... UNION SELECT ...) AS `users` ORDER BY `users`.`id` LIMIT 1
+func (db *DB) unionAsTable(dest interface{}) (tx *DB) {
+	tx = db.getInstance()
+	if _, ok := tx.Statement.Clauses["UNION"]; !ok {
+		return tx
+	}
+
+	// leave it to the query callback to report the dialector doesn't support UNION
+	if !utils.Contains(tx.callbacks.Query().Clauses, "UNION") {
+		return tx
+	}
+
+	// scopes may add conditions to the union query, or orders and limits to the combined result
+	for len(tx.Statement.scopes) > 0 {
+		tx = tx.executeScopes()
+	}
+
+	stmt := tx.Statement
+	if model := stmt.Model; model != nil || dest != nil {
+		if model == nil {
+			model = dest
+		}
+		if err := stmt.Parse(model); err != nil && (!errors.Is(err, schema.ErrUnsupportedDataType) || (stmt.Table == "" && stmt.TableExpr == nil)) {
+			tx.AddError(err)
+			return tx
+		}
+	}
+
+	if stmt.Table == "" {
+		stmt.Table = "union_result"
+	}
+
+	// the inner query keeps the schema to build conditions, but not the model or dest,
+	// otherwise their primary key values would be used as conditions again
+	inner := tx.Session(&Session{}).getInstance()
+	inner.Statement.Model = nil
+	inner.Statement.Dest = nil
+	inner.Statement.Preloads = map[string][]interface{}{}
+
+	clauses := map[string]clause.Clause{
+		"SELECT": {Name: "SELECT", Expression: clause.Select{}},
+		// soft delete conditions have been added to the inner query
+		"soft_delete_enabled": {},
+	}
+	for _, name := range []string{"ORDER BY", "LIMIT", "FOR"} {
+		if c, ok := stmt.Clauses[name]; ok {
+			clauses[name] = c
+			delete(inner.Statement.Clauses, name)
+		}
+	}
+
+	stmt.Clauses = clauses
+	stmt.TableExpr = &clause.Expr{SQL: "(?) AS ?", Vars: []interface{}{inner, clause.Table{Name: stmt.Table}}}
+	stmt.Selects, stmt.Omits, stmt.Joins, stmt.Distinct = nil, nil, nil, false
 	return tx
 }
 
@@ -452,12 +512,7 @@ func (db *DB) Delete(value interface{}, conds ...interface{}) (tx *DB) {
 }
 
 func (db *DB) Count(count *int64) (tx *DB) {
-	tx = db.getInstance()
-	if _, ok := tx.Statement.Clauses["UNION"]; ok {
-		// count the combined result, SELECT count(*) FROM (... UNION ...) AS union_count
-		return tx.Session(&Session{NewDB: true}).Table("(?) AS union_count", tx).Count(count)
-	}
-
+	tx = db.unionAsTable(nil)
 	if tx.Statement.Model == nil {
 		tx.Statement.Model = tx.Statement.Dest
 		defer func() {
