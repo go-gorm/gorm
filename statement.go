@@ -243,7 +243,13 @@ func (stmt *Statement) AddVar(writer clause.Writer, vars ...interface{}) {
 			writer.WriteString(subdb.Statement.SQL.String())
 			stmt.Vars = subdb.Statement.Vars
 		default:
-			switch rv := reflect.ValueOf(v); rv.Kind() {
+			// Dereference pointers first, so a pointer to a slice like *[]uint
+			// expands the same way the slice itself does.
+			rv := reflect.ValueOf(v)
+			for rv.Kind() == reflect.Ptr && !rv.IsNil() {
+				rv = rv.Elem()
+			}
+			switch rv.Kind() {
 			case reflect.Slice, reflect.Array:
 				if rv.Len() == 0 {
 					writer.WriteString("(NULL)")

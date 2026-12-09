@@ -156,6 +156,28 @@ func (expr NamedExpr) Build(builder Builder) {
 	}
 }
 
+// indirectValue dereferences pointers until it reaches a non-pointer value
+// (or a nil pointer), so a pointer to a slice like *[]uint behaves the same
+// as the slice itself when building conditions.
+func indirectValue(value interface{}) reflect.Value {
+	rv := reflect.ValueOf(value)
+	for rv.Kind() == reflect.Ptr && !rv.IsNil() {
+		rv = rv.Elem()
+	}
+	return rv
+}
+
+// isListValue reports whether value is a slice or array of non-byte elements,
+// dereferencing pointers first. A single list value in IN/NOT IN must expand
+// to IN (...), not collapse to = ?.
+func isListValue(value interface{}) bool {
+	rv := indirectValue(value)
+	if rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array {
+		return false
+	}
+	return rv.Type().Elem().Kind() != reflect.Uint8
+}
+
 // processValue handles different value types appropriately for SQL parameter binding
 // It checks for driver.Valuer first, then handles slices/arrays, and finally adds single values
 func processValue(builder Builder, value interface{}) {
@@ -164,9 +186,12 @@ func processValue(builder Builder, value interface{}) {
 		return
 	}
 
-	switch rv := reflect.ValueOf(value); rv.Kind() {
+	switch rv := indirectValue(value); rv.Kind() {
 	case reflect.Slice, reflect.Array:
-		if rv.Len() == 0 {
+		if rv.Type().Elem().Kind() == reflect.Uint8 && reflect.ValueOf(value).Kind() == reflect.Ptr {
+			// *[]byte stays a single binary value, as before
+			builder.AddVar(builder, value)
+		} else if rv.Len() == 0 {
 			builder.AddVar(builder, nil)
 		} else {
 			for i := 0; i < rv.Len(); i++ {
@@ -187,43 +212,49 @@ type IN struct {
 	Values []interface{}
 }
 
+// expandValues flattens a single slice/array value into its elements, so IN
+// with one slice value builds IN (?, ?, ?) instead of the invalid
+// IN ((?, ?, ?)).
+func (in IN) expandValues() []interface{} {
+	values := in.Values
+	if len(values) == 1 && isListValue(values[0]) {
+		rv := indirectValue(values[0])
+		expanded := make([]interface{}, rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			expanded[i] = rv.Index(i).Interface()
+		}
+		return expanded
+	}
+	return values
+}
+
 func (in IN) Build(builder Builder) {
 	builder.WriteQuoted(in.Column)
 
-	switch len(in.Values) {
+	switch values := in.expandValues(); len(values) {
 	case 0:
 		builder.WriteString(" IN (NULL)")
 	case 1:
-		if _, ok := in.Values[0].([]interface{}); !ok {
-			builder.WriteString(" = ")
-			builder.AddVar(builder, in.Values[0])
-			break
-		}
-
-		fallthrough
+		builder.WriteString(" = ")
+		builder.AddVar(builder, values[0])
 	default:
 		builder.WriteString(" IN (")
-		builder.AddVar(builder, in.Values...)
+		builder.AddVar(builder, values...)
 		builder.WriteByte(')')
 	}
 }
 
 func (in IN) NegationBuild(builder Builder) {
 	builder.WriteQuoted(in.Column)
-	switch len(in.Values) {
+	switch values := in.expandValues(); len(values) {
 	case 0:
 		builder.WriteString(" IS NOT NULL")
 	case 1:
-		if _, ok := in.Values[0].([]interface{}); !ok {
-			builder.WriteString(" <> ")
-			builder.AddVar(builder, in.Values[0])
-			break
-		}
-
-		fallthrough
+		builder.WriteString(" <> ")
+		builder.AddVar(builder, values[0])
 	default:
 		builder.WriteString(" NOT IN (")
-		builder.AddVar(builder, in.Values...)
+		builder.AddVar(builder, values...)
 		builder.WriteByte(')')
 	}
 }
@@ -237,9 +268,14 @@ type Eq struct {
 func (eq Eq) Build(builder Builder) {
 	builder.WriteQuoted(eq.Column)
 
-	switch eq.Value.(type) {
+	value := eq.Value
+	if rv := indirectValue(value); rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
+		value = rv.Interface()
+	}
+
+	switch value.(type) {
 	case []string, []int, []int32, []int64, []uint, []uint32, []uint64, []interface{}:
-		rv := reflect.ValueOf(eq.Value)
+		rv := reflect.ValueOf(value)
 		if rv.Len() == 0 {
 			builder.WriteString(" IN (NULL)")
 		} else {
@@ -253,11 +289,11 @@ func (eq Eq) Build(builder Builder) {
 			builder.WriteByte(')')
 		}
 	default:
-		if eqNil(eq.Value) {
+		if eqNil(value) {
 			builder.WriteString(" IS NULL")
 		} else {
 			builder.WriteString(" = ")
-			builder.AddVar(builder, eq.Value)
+			builder.AddVar(builder, value)
 		}
 	}
 }
@@ -272,10 +308,15 @@ type Neq Eq
 func (neq Neq) Build(builder Builder) {
 	builder.WriteQuoted(neq.Column)
 
-	switch neq.Value.(type) {
+	value := neq.Value
+	if rv := indirectValue(value); rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
+		value = rv.Interface()
+	}
+
+	switch value.(type) {
 	case []string, []int, []int32, []int64, []uint, []uint32, []uint64, []interface{}:
 		builder.WriteString(" NOT IN (")
-		rv := reflect.ValueOf(neq.Value)
+		rv := reflect.ValueOf(value)
 		for i := 0; i < rv.Len(); i++ {
 			if i > 0 {
 				builder.WriteByte(',')
@@ -284,11 +325,11 @@ func (neq Neq) Build(builder Builder) {
 		}
 		builder.WriteByte(')')
 	default:
-		if eqNil(neq.Value) {
+		if eqNil(value) {
 			builder.WriteString(" IS NOT NULL")
 		} else {
 			builder.WriteString(" <> ")
-			builder.AddVar(builder, neq.Value)
+			builder.AddVar(builder, value)
 		}
 	}
 }

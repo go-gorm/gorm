@@ -1471,3 +1471,50 @@ func TestQueryScanToArray(t *testing.T) {
 		t.Error("users[1] should be empty")
 	}
 }
+
+// TestWhereInPointerSlice covers https://github.com/go-gorm/gorm/issues/6794:
+// `Where("id IN (?)", &ids)` must expand the pointer slice like the value
+// slice does, instead of passing the whole *[]uint to the driver.
+func TestWhereInPointerSlice(t *testing.T) {
+	users := []User{
+		*GetUser("where_in_ptr_slice", Config{}),
+		*GetUser("where_in_ptr_slice", Config{}),
+		*GetUser("where_in_ptr_slice", Config{}),
+	}
+	if err := DB.Create(&users).Error; err != nil {
+		t.Fatalf("failed to create users: %v", err)
+	}
+
+	ids := []uint{users[0].ID, users[1].ID, users[2].ID}
+
+	// value slice (control case, already worked)
+	var found []User
+	if err := DB.Where("id IN (?)", ids).Find(&found).Error; err != nil || len(found) != 3 {
+		t.Fatalf("value slice: expected 3 users, got %d, err: %v", len(found), err)
+	}
+
+	// pointer slice in `IN (?)`
+	found = nil
+	if err := DB.Where("id IN (?)", &ids).Find(&found).Error; err != nil || len(found) != 3 {
+		t.Fatalf("pointer slice: expected 3 users, got %d, err: %v", len(found), err)
+	}
+
+	// pointer slice without parentheses
+	found = nil
+	if err := DB.Where("id IN ?", &ids).Find(&found).Error; err != nil || len(found) != 3 {
+		t.Fatalf("pointer slice without parens: expected 3 users, got %d, err: %v", len(found), err)
+	}
+
+	// pointer slice in a map condition
+	found = nil
+	if err := DB.Where(map[string]interface{}{"id": &ids}).Find(&found).Error; err != nil || len(found) != 3 {
+		t.Fatalf("pointer slice in map condition: expected 3 users, got %d, err: %v", len(found), err)
+	}
+
+	// a subset still matches only its rows
+	subset := []uint{users[1].ID}
+	found = nil
+	if err := DB.Where("id IN (?)", &subset).Find(&found).Error; err != nil || len(found) != 1 || found[0].ID != users[1].ID {
+		t.Fatalf("pointer slice subset: expected 1 user %d, got %v, err: %v", users[1].ID, found, err)
+	}
+}
