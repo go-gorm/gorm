@@ -20,12 +20,12 @@ func (Union) Name() string {
 func (union Union) Build(builder Builder) {
 	for idx, query := range union.Queries {
 		if idx > 0 {
-			builder.WriteByte(' ')
+			_ = builder.WriteByte(' ')
 		}
 
-		builder.WriteString("UNION ")
+		_, _ = builder.WriteString("UNION ")
 		if query.All {
-			builder.WriteString("ALL ")
+			_, _ = builder.WriteString("ALL ")
 		}
 		query.Expression.Build(builder)
 	}

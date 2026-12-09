@@ -272,7 +272,7 @@ func BuildQuerySQL(db *gorm.DB) {
 
 		// dialectors with customized query clauses may not support UNION, don't drop it silently
 		if _, ok := db.Statement.Clauses["UNION"]; ok && !utils.Contains(db.Statement.BuildClauses, "UNION") {
-			db.AddError(fmt.Errorf("%w: UNION clause is not supported by the dialector", gorm.ErrNotImplemented))
+			_ = db.AddError(fmt.Errorf("%w: UNION clause is not supported by the dialector", gorm.ErrNotImplemented))
 			return
 		}
 

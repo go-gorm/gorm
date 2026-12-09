@@ -276,18 +276,9 @@ func (db *DB) unionAsTable(dest interface{}) (tx *DB) {
 	}
 
 	stmt := tx.Statement
-	if model := stmt.Model; model != nil || dest != nil {
-		if model == nil {
-			model = dest
-		}
-		if err := stmt.Parse(model); err != nil && (!errors.Is(err, schema.ErrUnsupportedDataType) || (stmt.Table == "" && stmt.TableExpr == nil)) {
-			tx.AddError(err)
-			return tx
-		}
-	}
-
-	if stmt.Table == "" {
-		stmt.Table = "union_result"
+	if err := stmt.parseUnionTable(dest); err != nil {
+		_ = tx.AddError(err)
+		return tx
 	}
 
 	// the inner query keeps the schema to build conditions, but not the model or dest,
@@ -313,6 +304,25 @@ func (db *DB) unionAsTable(dest interface{}) (tx *DB) {
 	stmt.TableExpr = &clause.Expr{SQL: "(?) AS ?", Vars: []interface{}{inner, clause.Table{Name: stmt.Table}}}
 	stmt.Selects, stmt.Omits, stmt.Joins, stmt.Distinct = nil, nil, nil, false
 	return tx
+}
+
+// parseUnionTable parses the schema of the union query, and names the derived table after its table
+func (stmt *Statement) parseUnionTable(dest interface{}) error {
+	model := stmt.Model
+	if model == nil {
+		model = dest
+	}
+
+	if model != nil {
+		if err := stmt.Parse(model); err != nil && (!errors.Is(err, schema.ErrUnsupportedDataType) || (stmt.Table == "" && stmt.TableExpr == nil)) {
+			return err
+		}
+	}
+
+	if stmt.Table == "" {
+		stmt.Table = "union_result"
+	}
+	return nil
 }
 
 func (db *DB) assignInterfacesToValue(values ...interface{}) {
