@@ -524,6 +524,9 @@ func (m Migrator) MigrateColumn(value interface{}, field *schema.Field, columnTy
 				!strings.HasPrefix(fullDataType, fmt.Sprintf("%s(%d)", realDataType, precision)) {
 				alterColumn = true
 			}
+		} else if columnTypeName, ok := columnType.ColumnType(); ok && !strings.Contains(columnTypeName, "(") {
+			// the column has no precision, e.g. postgres numeric without precision specifier
+			alterColumn = true
 		}
 	} else {
 		if precision, _, ok := columnType.DecimalSize(); ok && int64(field.Precision) != precision {

@@ -302,6 +302,46 @@ func (db *DB) Having(query interface{}, args ...interface{}) (tx *DB) {
 	return
 }
 
+// Union combine the results of the current query with another query, duplicate rows are removed.
+// ORDER BY, LIMIT and OFFSET of the current query apply to the combined result.
+//
+//	// SELECT * FROM `users` WHERE age > 20 UNION SELECT * FROM `users` WHERE name = "jinzhu"
+//	db.Table("users").Where("age > ?", 20).Union(db.Table("users").Where("name = ?", "jinzhu")).Find(&users)
+//	// a query having its own ORDER BY or LIMIT needs to be wrapped, MySQL and PostgreSQL only
+//	db.Table("users").Union("(?)", db.Table("users").Order("age desc").Limit(1)).Find(&users)
+func (db *DB) Union(query interface{}, args ...interface{}) (tx *DB) {
+	return db.union(false, query, args)
+}
+
+// UnionAll combine the results of the current query with another query, duplicate rows are kept.
+//
+//	// SELECT * FROM `users` WHERE age > 20 UNION ALL SELECT * FROM `users` WHERE name = "jinzhu"
+//	db.Table("users").Where("age > ?", 20).UnionAll(db.Table("users").Where("name = ?", "jinzhu")).Find(&users)
+func (db *DB) UnionAll(query interface{}, args ...interface{}) (tx *DB) {
+	return db.union(true, query, args)
+}
+
+func (db *DB) union(all bool, query interface{}, args []interface{}) (tx *DB) {
+	tx = db.getInstance()
+
+	var expr clause.Expression
+	switch v := query.(type) {
+	case string:
+		if strings.Contains(v, "@") {
+			expr = clause.NamedExpr{SQL: v, Vars: args}
+		} else {
+			expr = clause.Expr{SQL: v, Vars: args}
+		}
+	case clause.Expression:
+		expr = v
+	default:
+		expr = clause.Expr{SQL: "?", Vars: []interface{}{query}}
+	}
+
+	tx.Statement.AddClause(clause.Union{Queries: []clause.UnionQuery{{All: all, Expression: expr}}})
+	return
+}
+
 // Order specify order when retrieving records from database
 //
 //	db.Order("name DESC")
