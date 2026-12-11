@@ -4,6 +4,7 @@ package migrator
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"reflect"
@@ -677,7 +678,71 @@ func (m Migrator) CreateView(name string, option gorm.ViewOption) error {
 		sql.WriteString(" ")
 		sql.WriteString(option.CheckOption)
 	}
-	return m.DB.Exec(m.Explain(sql.String(), m.DB.Statement.Vars...)).Error
+	vars := m.DB.Statement.Vars
+	// CREATE VIEW takes no bind parameters, so the vars are inlined. MySQL and MariaDB read a backslash inside a
+	// string literal as an escape, which ExplainSQL does not escape (CVE-2026-142187).
+	if m.Name() == "mysql" {
+		vars = make([]interface{}, len(m.DB.Statement.Vars))
+		for i, v := range m.DB.Statement.Vars {
+			vars[i] = escapeBackslashes(v)
+		}
+	}
+	return m.DB.Exec(m.Explain(sql.String(), vars...)).Error
+}
+
+// escapeBackslashes doubles the backslashes of a value that ExplainSQL renders as a quoted string, and returns any
+// other value unchanged.
+func escapeBackslashes(v interface{}) interface{} {
+	switch x := v.(type) {
+	case string:
+		return strings.ReplaceAll(x, `\`, `\\`)
+	case []byte:
+		return []byte(strings.ReplaceAll(string(x), `\`, `\\`))
+	case time.Time, *time.Time:
+		return v
+	case driver.Valuer:
+		return escapeValuer(x)
+	case fmt.Stringer:
+		return escapeStringer(x)
+	}
+	return escapeReflected(v)
+}
+
+func isNilPointer(rv reflect.Value) bool {
+	return rv.Kind() == reflect.Pointer && rv.IsNil()
+}
+
+func escapeValuer(v driver.Valuer) interface{} {
+	if isNilPointer(reflect.ValueOf(v)) {
+		return v
+	}
+	value, err := v.Value()
+	if err != nil {
+		return v
+	}
+	return escapeBackslashes(value)
+}
+
+// escapeStringer follows ExplainSQL, which prints a Stringer of a bool or numeric kind unquoted.
+func escapeStringer(v fmt.Stringer) interface{} {
+	rv := reflect.ValueOf(v)
+	if isNilPointer(rv) || rv.Kind() >= reflect.Bool && rv.Kind() <= reflect.Float64 {
+		return v
+	}
+	return escapeBackslashes(v.String())
+}
+
+func escapeReflected(v interface{}) interface{} {
+	rv := reflect.ValueOf(v)
+	switch {
+	case !rv.IsValid(), isNilPointer(rv):
+		return v
+	case rv.Kind() == reflect.Pointer:
+		return escapeBackslashes(rv.Elem().Interface())
+	case rv.Kind() == reflect.String:
+		return escapeBackslashes(rv.String())
+	}
+	return v
 }
 
 // DropView drop view
