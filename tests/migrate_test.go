@@ -1765,6 +1765,22 @@ func TestMigrateView(t *testing.T) {
 	if err := DB.Migrator().DropView("users_view"); err != nil {
 		t.Fatalf("Failed to drop view, got %v", err)
 	}
+
+	// CVE-2026-142187: a backslash before a quote must not end the inlined literal on MySQL and MariaDB.
+	payload := `\' OR 1=1 -- `
+	query = DB.Model(&User{}).Select("id, name").Where("name = ?", payload)
+	if err := DB.Migrator().CreateView("users_injection_view", gorm.ViewOption{Query: query}); err != nil {
+		t.Fatalf("Failed to create view, got %v", err)
+	}
+	if err := DB.Table("users_injection_view").Count(&count).Error; err != nil {
+		t.Fatalf("Failed to count view, got %v", err)
+	}
+	if count != 0 {
+		t.Errorf("view should match no user, got %d rows", count)
+	}
+	if err := DB.Migrator().DropView("users_injection_view"); err != nil {
+		t.Fatalf("Failed to drop view, got %v", err)
+	}
 }
 
 func TestMigrateExistingBoolColumnPGAndGaussDB(t *testing.T) {

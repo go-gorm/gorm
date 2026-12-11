@@ -4,6 +4,7 @@ package migrator
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"reflect"
@@ -677,7 +678,62 @@ func (m Migrator) CreateView(name string, option gorm.ViewOption) error {
 		sql.WriteString(" ")
 		sql.WriteString(option.CheckOption)
 	}
-	return m.DB.Exec(m.Explain(sql.String(), m.DB.Statement.Vars...)).Error
+	vars := m.DB.Statement.Vars
+	// CREATE VIEW takes no bind parameters, so the vars are inlined. MySQL and MariaDB read a backslash inside a
+	// string literal as an escape, which ExplainSQL does not escape (CVE-2026-142187).
+	if m.Dialector.Name() == "mysql" {
+		vars = make([]interface{}, len(m.DB.Statement.Vars))
+		for i, v := range m.DB.Statement.Vars {
+			vars[i] = escapeBackslashes(v)
+		}
+	}
+	return m.DB.Exec(m.Explain(sql.String(), vars...)).Error
+}
+
+// escapeBackslashes doubles the backslashes of a value that ExplainSQL renders as a quoted string, and returns any
+// other value unchanged.
+func escapeBackslashes(v interface{}) interface{} {
+	switch x := v.(type) {
+	case string:
+		return strings.ReplaceAll(x, `\`, `\\`)
+	case []byte:
+		return []byte(strings.ReplaceAll(string(x), `\`, `\\`))
+	case time.Time, *time.Time:
+		return v
+	case driver.Valuer:
+		if rv := reflect.ValueOf(x); rv.Kind() == reflect.Ptr && rv.IsNil() {
+			return v
+		}
+		if value, err := x.Value(); err == nil {
+			return escapeBackslashes(value)
+		}
+		return v
+	case fmt.Stringer:
+		rv := reflect.ValueOf(x)
+		switch rv.Kind() {
+		case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Float32, reflect.Float64:
+			return v
+		case reflect.Ptr:
+			if rv.IsNil() {
+				return v
+			}
+		}
+		return escapeBackslashes(x.String())
+	}
+	rv := reflect.ValueOf(v)
+	switch {
+	case !rv.IsValid():
+		return v
+	case rv.Kind() == reflect.Ptr:
+		if rv.IsNil() {
+			return v
+		}
+		return escapeBackslashes(rv.Elem().Interface())
+	case rv.Kind() == reflect.String:
+		return escapeBackslashes(rv.String())
+	}
+	return v
 }
 
 // DropView drop view
