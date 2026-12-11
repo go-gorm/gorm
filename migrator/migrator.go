@@ -681,7 +681,7 @@ func (m Migrator) CreateView(name string, option gorm.ViewOption) error {
 	vars := m.DB.Statement.Vars
 	// CREATE VIEW takes no bind parameters, so the vars are inlined. MySQL and MariaDB read a backslash inside a
 	// string literal as an escape, which ExplainSQL does not escape (CVE-2026-142187).
-	if m.Dialector.Name() == "mysql" {
+	if m.Name() == "mysql" {
 		vars = make([]interface{}, len(m.DB.Statement.Vars))
 		for i, v := range m.DB.Statement.Vars {
 			vars[i] = escapeBackslashes(v)
@@ -701,34 +701,43 @@ func escapeBackslashes(v interface{}) interface{} {
 	case time.Time, *time.Time:
 		return v
 	case driver.Valuer:
-		if rv := reflect.ValueOf(x); rv.Kind() == reflect.Ptr && rv.IsNil() {
-			return v
-		}
-		if value, err := x.Value(); err == nil {
-			return escapeBackslashes(value)
-		}
-		return v
+		return escapeValuer(x)
 	case fmt.Stringer:
-		rv := reflect.ValueOf(x)
-		switch rv.Kind() {
-		case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Float32, reflect.Float64:
-			return v
-		case reflect.Ptr:
-			if rv.IsNil() {
-				return v
-			}
-		}
-		return escapeBackslashes(x.String())
+		return escapeStringer(x)
 	}
+	return escapeReflected(v)
+}
+
+func isNilPointer(rv reflect.Value) bool {
+	return rv.Kind() == reflect.Pointer && rv.IsNil()
+}
+
+func escapeValuer(v driver.Valuer) interface{} {
+	if isNilPointer(reflect.ValueOf(v)) {
+		return v
+	}
+	value, err := v.Value()
+	if err != nil {
+		return v
+	}
+	return escapeBackslashes(value)
+}
+
+// escapeStringer follows ExplainSQL, which prints a Stringer of a bool or numeric kind unquoted.
+func escapeStringer(v fmt.Stringer) interface{} {
+	rv := reflect.ValueOf(v)
+	if isNilPointer(rv) || rv.Kind() >= reflect.Bool && rv.Kind() <= reflect.Float64 {
+		return v
+	}
+	return escapeBackslashes(v.String())
+}
+
+func escapeReflected(v interface{}) interface{} {
 	rv := reflect.ValueOf(v)
 	switch {
-	case !rv.IsValid():
+	case !rv.IsValid(), isNilPointer(rv):
 		return v
-	case rv.Kind() == reflect.Ptr:
-		if rv.IsNil() {
-			return v
-		}
+	case rv.Kind() == reflect.Pointer:
 		return escapeBackslashes(rv.Elem().Interface())
 	case rv.Kind() == reflect.String:
 		return escapeBackslashes(rv.String())
