@@ -339,3 +339,35 @@ func TestScanToEmbedded(t *testing.T) {
 	err := DB.Raw("SELECT * FROM users INNER JOIN users Manager ON users.manager_id = Manager.id WHERE users.id = ?", user.ID).Scan(&user2).Error
 	AssertEqual(t, err, nil)
 }
+
+func TestScanNullIntoExistingPointerField(t *testing.T) {
+	type NullableRecord struct {
+		ID         uint
+		OccurredAt *time.Time
+	}
+
+	if err := DB.Migrator().DropTable(&NullableRecord{}); err != nil {
+		t.Fatalf("failed to drop table: %v", err)
+	}
+	if err := DB.AutoMigrate(&NullableRecord{}); err != nil {
+		t.Fatalf("failed to migrate: %v", err)
+	}
+
+	occurredAt := time.Now().Round(time.Second)
+	record := NullableRecord{OccurredAt: &occurredAt}
+	if err := DB.Create(&record).Error; err != nil {
+		t.Fatalf("failed to create: %v", err)
+	}
+
+	if err := DB.Model(&NullableRecord{}).Where("id = ?", record.ID).Update("occurred_at", nil).Error; err != nil {
+		t.Fatalf("failed to update: %v", err)
+	}
+
+	if err := DB.First(&record, record.ID).Error; err != nil {
+		t.Fatalf("failed to reload: %v", err)
+	}
+
+	if record.OccurredAt != nil {
+		t.Fatalf("expected OccurredAt to be nil after reloading a NULL column, got %v", *record.OccurredAt)
+	}
+}
