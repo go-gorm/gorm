@@ -864,6 +864,29 @@ func (field *Field) setupValuerAndSetter(modelType reflect.Type) {
 				case **time.Time:
 					if data != nil && *data != nil {
 						field.ReflectValueOf(ctx, value).Set(reflect.ValueOf(*data))
+					} else {
+						// scan a NULL, reset the field instead of skipping it, otherwise
+						// reloading a NULL into an existing struct keeps a stale value
+						// https://github.com/go-gorm/gorm/issues/7855
+						fieldValue := reflect.Indirect(value)
+						for idx, fieldIdx := range field.StructField.Index {
+							if fieldIdx >= 0 {
+								fieldValue = fieldValue.Field(fieldIdx)
+							} else {
+								fieldValue = fieldValue.Field(-fieldIdx - 1)
+								if fieldValue.IsNil() {
+									if idx < len(field.StructField.Index)-1 {
+										// parent embedded pointer is nil, nothing to reset
+										return nil
+									}
+								} else if idx < len(field.StructField.Index)-1 {
+									fieldValue = fieldValue.Elem()
+								}
+							}
+						}
+						if fieldValue.CanSet() {
+							fieldValue.Set(reflect.Zero(field.FieldType))
+						}
 					}
 				case time.Time:
 					fieldValue := field.ReflectValueOf(ctx, value)
