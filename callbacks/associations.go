@@ -376,8 +376,13 @@ func onConflictOption(stmt *gorm.Statement, s *schema.Schema, defaultUpdatingCol
 }
 
 func saveAssociations(db *gorm.DB, rel *schema.Relationship, rValues reflect.Value, selectColumns map[string]bool, restricted bool, defaultUpdatingColumns []string) error {
-	// stop save association loop
-	if checkAssociationsSaved(db, rValues) {
+	// A second association can update a different foreign key on the same row.
+	// Without a primary key, saving again could insert a duplicate instead.
+	columns := defaultUpdatingColumns
+	if len(rel.FieldSchema.PrimaryFieldDBNames) == 0 {
+		columns = nil
+	}
+	if checkAssociationsSaved(db, rValues, columns) {
 		return nil
 	}
 
@@ -436,16 +441,14 @@ func saveAssociations(db *gorm.DB, rel *schema.Relationship, rValues reflect.Val
 // if values kind is Slice/Array, check all items have been saved
 var visitMapStoreKey = "gorm:saved_association_map"
 
-func checkAssociationsSaved(db *gorm.DB, values reflect.Value) bool {
+func checkAssociationsSaved(db *gorm.DB, values reflect.Value, columns []string) bool {
 	if visit, ok := db.Get(visitMapStoreKey); ok {
 		if v, ok := visit.(*visitMap); ok {
-			if loadOrStoreVisitMap(v, values) {
-				return true
-			}
+			return loadOrStoreVisitMap(v, values, columns...)
 		}
 	} else {
 		vistMap := make(visitMap)
-		loadOrStoreVisitMap(&vistMap, values)
+		loadOrStoreVisitMap(&vistMap, values, columns...)
 		db.Set(visitMapStoreKey, &vistMap)
 	}
 

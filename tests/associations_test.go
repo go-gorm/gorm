@@ -248,6 +248,49 @@ func TestSaveBelongsCircularReference(t *testing.T) {
 	AssertObjEqual(t, parent, parent1, "ID", "FavChildID")
 }
 
+func TestSaveSharedHasManyAssociations(t *testing.T) {
+	type SharedItem struct {
+		ID            uint
+		SharedOwnerID *uint
+		SharedGroupID *uint
+	}
+	type SharedGroup struct {
+		ID            uint
+		SharedOwnerID uint
+		Items         []*SharedItem
+	}
+	type SharedOwner struct {
+		ID     uint
+		Name   string
+		Items  []*SharedItem
+		Groups []*SharedGroup
+	}
+
+	if err := DB.AutoMigrate(&SharedOwner{}, &SharedGroup{}, &SharedItem{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := DB.Migrator().DropTable(&SharedItem{}, &SharedGroup{}, &SharedOwner{}); err != nil {
+			t.Error(err)
+		}
+	})
+
+	item := &SharedItem{}
+	group := &SharedGroup{Items: []*SharedItem{item}}
+	owner := &SharedOwner{Name: "owner", Items: []*SharedItem{item}, Groups: []*SharedGroup{group}}
+	if err := DB.Create(owner).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var got SharedItem
+	if err := DB.First(&got, item.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.SharedOwnerID == nil || *got.SharedOwnerID != owner.ID || got.SharedGroupID == nil || *got.SharedGroupID != group.ID {
+		t.Fatalf("expected item to reference owner %d and group %d, got %+v", owner.ID, group.ID, got)
+	}
+}
+
 func TestSaveHasManyCircularReference(t *testing.T) {
 	parent := Parent{}
 	DB.Create(&parent)
