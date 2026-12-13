@@ -261,6 +261,7 @@ func TestSaveSharedHasManyAssociations(t *testing.T) {
 	}
 	type SharedOwner struct {
 		ID     uint
+		Name   string
 		Items  []*SharedItem
 		Groups []*SharedGroup
 	}
@@ -276,7 +277,7 @@ func TestSaveSharedHasManyAssociations(t *testing.T) {
 
 	item := &SharedItem{}
 	group := &SharedGroup{Items: []*SharedItem{item}}
-	owner := &SharedOwner{Items: []*SharedItem{item}, Groups: []*SharedGroup{group}}
+	owner := &SharedOwner{Name: "owner", Items: []*SharedItem{item}, Groups: []*SharedGroup{group}}
 	if err := DB.Create(owner).Error; err != nil {
 		t.Fatal(err)
 	}
