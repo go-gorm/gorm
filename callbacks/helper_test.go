@@ -38,6 +38,32 @@ func TestLoadOrStoreVisitMap(t *testing.T) {
 	}
 }
 
+func TestVisitMapTracksForeignKeysPerValue(t *testing.T) {
+	type item struct{ ID uint }
+	a, b := &item{}, &item{}
+	batch := reflect.ValueOf([]*item{a, b})
+	vm := make(visitMap)
+
+	// Both values start with the same columns, then follow different associations.
+	columns := make([]string, 1, 2)
+	columns[0] = "owner_id"
+	if loadOrStoreVisitMap(&vm, batch, columns...) {
+		t.Fatal("first visit skipped")
+	}
+	if loadOrStoreVisitMap(&vm, reflect.ValueOf(a), "group_id") || loadOrStoreVisitMap(&vm, reflect.ValueOf(b), "team_id") {
+		t.Fatal("new foreign key skipped")
+	}
+	if !loadOrStoreVisitMap(&vm, reflect.ValueOf(a), "owner_id", "group_id") {
+		t.Fatal("already saved foreign keys revisited")
+	}
+	if loadOrStoreVisitMap(&vm, batch, "group_id") {
+		t.Fatal("group_id is still missing on the second item")
+	}
+	if !loadOrStoreVisitMap(&vm, batch, "group_id") {
+		t.Fatal("whole batch should now be saved")
+	}
+}
+
 func TestConvertMapToValuesForCreate(t *testing.T) {
 	testCase := []struct {
 		name   string

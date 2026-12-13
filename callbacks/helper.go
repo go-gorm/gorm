@@ -6,6 +6,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/utils"
 )
 
 // ConvertMapToValuesForCreate convert map to values
@@ -122,10 +123,10 @@ func checkMissingWhereConditions(db *gorm.DB) {
 	}
 }
 
-type visitMap = map[reflect.Value]bool
+type visitMap = map[reflect.Value][]string
 
-// Check if circular values, return true if loaded
-func loadOrStoreVisitMap(visitMap *visitMap, v reflect.Value) (loaded bool) {
+// A value is already saved if all of the requested foreign keys have been visited.
+func loadOrStoreVisitMap(visitMap *visitMap, v reflect.Value, columns ...string) (loaded bool) {
 	if v.Kind() == reflect.Ptr {
 		v = v.Elem()
 	}
@@ -134,17 +135,27 @@ func loadOrStoreVisitMap(visitMap *visitMap, v reflect.Value) (loaded bool) {
 	case reflect.Slice, reflect.Array:
 		loaded = true
 		for i := 0; i < v.Len(); i++ {
-			if !loadOrStoreVisitMap(visitMap, v.Index(i)) {
+			if !loadOrStoreVisitMap(visitMap, v.Index(i), columns...) {
 				loaded = false
 			}
 		}
 	case reflect.Struct, reflect.Interface:
 		if v.CanAddr() {
 			p := v.Addr()
-			if _, ok := (*visitMap)[p]; ok {
-				return true
+			saved, loaded := (*visitMap)[p]
+			if !loaded {
+				// The initial slice can be shared by every element in a batch.
+				(*visitMap)[p] = columns[:len(columns):len(columns)]
+				return false
 			}
-			(*visitMap)[p] = true
+			for _, column := range columns {
+				if !utils.Contains(saved, column) {
+					saved = append(saved, column)
+					(*visitMap)[p] = saved
+					loaded = false
+				}
+			}
+			return loaded
 		}
 	}
 
