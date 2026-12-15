@@ -678,71 +678,86 @@ func (m Migrator) CreateView(name string, option gorm.ViewOption) error {
 		sql.WriteString(" ")
 		sql.WriteString(option.CheckOption)
 	}
-	vars := m.DB.Statement.Vars
-	// CREATE VIEW takes no bind parameters, so the vars are inlined. MySQL and MariaDB read a backslash inside a
-	// string literal as an escape, which ExplainSQL does not escape (CVE-2026-142187).
-	if m.Name() == "mysql" {
-		vars = make([]interface{}, len(m.DB.Statement.Vars))
-		for i, v := range m.DB.Statement.Vars {
-			vars[i] = escapeBackslashes(v)
+	// CREATE VIEW takes no bind parameters, so the vars are inlined. A Valuer is read here once, so its error stops
+	// the view instead of turning into NULL inside ExplainSQL.
+	vars := make([]interface{}, len(m.DB.Statement.Vars))
+	for i, v := range m.DB.Statement.Vars {
+		value, err := viewValue(v)
+		if err != nil {
+			return err
 		}
+		vars[i] = value
 	}
-	return m.DB.Exec(m.Explain(sql.String(), vars...)).Error
+	if m.Name() != "mysql" {
+		return m.DB.Exec(m.Explain(sql.String(), vars...)).Error
+	}
+	return m.createMySQLView(sql.String(), vars)
 }
 
-// escapeBackslashes doubles the backslashes of a value that ExplainSQL renders as a quoted string, and returns any
-// other value unchanged.
-func escapeBackslashes(v interface{}) interface{} {
-	switch x := v.(type) {
-	case string:
-		return strings.ReplaceAll(x, `\`, `\\`)
-	case []byte:
-		return []byte(strings.ReplaceAll(string(x), `\`, `\\`))
-	case time.Time, *time.Time:
-		return v
-	case driver.Valuer:
-		return escapeValuer(x)
-	case fmt.Stringer:
-		return escapeStringer(x)
+// createMySQLView inlines each var as ExplainSQL renders it. MySQL and MariaDB read a backslash in a string literal
+// as an escape unless NO_BACKSLASH_ESCAPES is set, and ExplainSQL leaves backslashes as they are, so a value could
+// end its literal (CVE-2026-142187). sql_mode is a session setting, so it is read on the connection that creates the
+// view.
+func (m Migrator) createMySQLView(sql string, vars []interface{}) error {
+	literals := make([]string, len(vars))
+	for i, v := range vars {
+		literals[i] = m.Explain("?", v)
 	}
-	return escapeReflected(v)
+	return m.onOneConnection(func(tx *gorm.DB) error {
+		var mode string
+		if err := tx.Raw("SELECT @@SESSION.sql_mode").Scan(&mode).Error; err != nil {
+			return err
+		}
+		doubleBackslashes := !strings.Contains(strings.ToUpper(mode), "NO_BACKSLASH_ESCAPES")
+		return tx.Exec(inlineLiterals(sql, literals, doubleBackslashes)).Error
+	})
 }
 
-func isNilPointer(rv reflect.Value) bool {
-	return rv.Kind() == reflect.Pointer && rv.IsNil()
+// onOneConnection runs fc on the transaction or connection m already holds, and otherwise on one connection taken
+// from the pool, so every statement of fc sees the same session.
+func (m Migrator) onOneConnection(fc func(tx *gorm.DB) error) error {
+	switch m.DB.Statement.ConnPool.(type) {
+	case gorm.TxCommitter, *sql.Conn:
+		return fc(m.DB)
+	}
+	return m.DB.Connection(fc)
 }
 
-func escapeValuer(v driver.Valuer) interface{} {
-	if isNilPointer(reflect.ValueOf(v)) {
-		return v
+// viewValue reads a non-nil driver.Valuer, the way ExplainSQL would, and returns any other value unchanged.
+func viewValue(v interface{}) (interface{}, error) {
+	for {
+		valuer, ok := v.(driver.Valuer)
+		if !ok {
+			return v, nil
+		}
+		if rv := reflect.ValueOf(valuer); rv.Kind() == reflect.Pointer && rv.IsNil() {
+			return v, nil
+		}
+		value, err := valuer.Value()
+		if err != nil {
+			return nil, err
+		}
+		v = value
 	}
-	value, err := v.Value()
-	if err != nil {
-		return v
-	}
-	return escapeBackslashes(value)
 }
 
-// escapeStringer follows ExplainSQL, which prints a Stringer of a bool or numeric kind unquoted.
-func escapeStringer(v fmt.Stringer) interface{} {
-	rv := reflect.ValueOf(v)
-	if isNilPointer(rv) || rv.Kind() >= reflect.Bool && rv.Kind() <= reflect.Float64 {
-		return v
+// inlineLiterals puts each literal in the place of its ? in order, as ExplainSQL does.
+func inlineLiterals(sql string, literals []string, doubleBackslashes bool) string {
+	var b strings.Builder
+	idx := 0
+	for i := 0; i < len(sql); i++ {
+		if sql[i] == '?' && idx < len(literals) {
+			literal := literals[idx]
+			idx++
+			if doubleBackslashes {
+				literal = strings.ReplaceAll(literal, `\`, `\\`)
+			}
+			b.WriteString(literal)
+			continue
+		}
+		b.WriteByte(sql[i])
 	}
-	return escapeBackslashes(v.String())
-}
-
-func escapeReflected(v interface{}) interface{} {
-	rv := reflect.ValueOf(v)
-	switch {
-	case !rv.IsValid(), isNilPointer(rv):
-		return v
-	case rv.Kind() == reflect.Pointer:
-		return escapeBackslashes(rv.Elem().Interface())
-	case rv.Kind() == reflect.String:
-		return escapeBackslashes(rv.String())
-	}
-	return v
+	return b.String()
 }
 
 // DropView drop view
