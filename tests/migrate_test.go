@@ -1786,11 +1786,14 @@ func TestMigrateView(t *testing.T) {
 		}
 	}
 
-	var calls int
-	query = DB.Model(&User{}).Where("name = ?", failingValuer{calls: &calls})
-	if err := DB.Migrator().CreateView("users_valuer_view", gorm.ViewOption{Query: query}); err == nil || calls != 1 {
-		DB.Migrator().DropView("users_valuer_view")
-		t.Errorf("CreateView should return the Valuer error after one call, got %v after %d calls", err, calls)
+	// The sqlserver driver has a CreateView of its own.
+	if DB.Dialector.Name() != "sqlserver" {
+		var calls int
+		query = DB.Model(&User{}).Where("name = ?", failingValuer{calls: &calls})
+		if err := DB.Migrator().CreateView("users_valuer_view", gorm.ViewOption{Query: query}); err == nil || calls != 1 {
+			DB.Migrator().DropView("users_valuer_view")
+			t.Errorf("CreateView should return the Valuer error after one call, got %v after %d calls", err, calls)
+		}
 	}
 }
 
