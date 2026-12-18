@@ -4,6 +4,7 @@ package migrator
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"reflect"
@@ -524,6 +525,10 @@ func (m Migrator) MigrateColumn(value interface{}, field *schema.Field, columnTy
 				!strings.HasPrefix(fullDataType, fmt.Sprintf("%s(%d)", realDataType, precision)) {
 				alterColumn = true
 			}
+		} else if columnTypeName, ok := columnType.ColumnType(); ok && strings.HasPrefix(fullDataType, realDataType+"(") &&
+			!strings.Contains(columnTypeName, "(") {
+			// an unconstrained numeric column (postgres) reports no decimal size, while the field asks for a precision
+			alterColumn = true
 		}
 	} else {
 		if precision, _, ok := columnType.DecimalSize(); ok && int64(field.Precision) != precision {
@@ -677,7 +682,86 @@ func (m Migrator) CreateView(name string, option gorm.ViewOption) error {
 		sql.WriteString(" ")
 		sql.WriteString(option.CheckOption)
 	}
-	return m.DB.Exec(m.Explain(sql.String(), m.DB.Statement.Vars...)).Error
+	// CREATE VIEW takes no bind parameters, so the vars are inlined. A Valuer is read here once, so its error stops
+	// the view instead of turning into NULL inside ExplainSQL.
+	vars := make([]interface{}, len(m.DB.Statement.Vars))
+	for i, v := range m.DB.Statement.Vars {
+		value, err := viewValue(v)
+		if err != nil {
+			return err
+		}
+		vars[i] = value
+	}
+	if m.Name() != "mysql" {
+		return m.DB.Exec(m.Explain(sql.String(), vars...)).Error
+	}
+	return m.createMySQLView(sql.String(), vars)
+}
+
+// createMySQLView inlines each var as ExplainSQL renders it. MySQL and MariaDB read a backslash in a string literal
+// as an escape unless NO_BACKSLASH_ESCAPES is set, and ExplainSQL leaves backslashes as they are, so a value could
+// end its literal (CVE-2026-142187). sql_mode is a session setting, so it is read on the connection that creates the
+// view.
+func (m Migrator) createMySQLView(sql string, vars []interface{}) error {
+	literals := make([]string, len(vars))
+	for i, v := range vars {
+		literals[i] = m.Explain("?", v)
+	}
+	return m.onOneConnection(func(tx *gorm.DB) error {
+		var mode string
+		if err := tx.Raw("SELECT @@SESSION.sql_mode").Scan(&mode).Error; err != nil {
+			return err
+		}
+		doubleBackslashes := !strings.Contains(strings.ToUpper(mode), "NO_BACKSLASH_ESCAPES")
+		return tx.Exec(inlineLiterals(sql, literals, doubleBackslashes)).Error
+	})
+}
+
+// onOneConnection runs fc on the transaction or connection m already holds, and otherwise on one connection taken
+// from the pool, so every statement of fc sees the same session.
+func (m Migrator) onOneConnection(fc func(tx *gorm.DB) error) error {
+	switch m.DB.Statement.ConnPool.(type) {
+	case gorm.TxCommitter, *sql.Conn:
+		return fc(m.DB)
+	}
+	return m.DB.Connection(fc)
+}
+
+// viewValue reads a non-nil driver.Valuer, the way ExplainSQL would, and returns any other value unchanged.
+func viewValue(v interface{}) (interface{}, error) {
+	for {
+		valuer, ok := v.(driver.Valuer)
+		if !ok {
+			return v, nil
+		}
+		if rv := reflect.ValueOf(valuer); rv.Kind() == reflect.Pointer && rv.IsNil() {
+			return v, nil
+		}
+		value, err := valuer.Value()
+		if err != nil {
+			return nil, err
+		}
+		v = value
+	}
+}
+
+// inlineLiterals puts each literal in the place of its ? in order, as ExplainSQL does.
+func inlineLiterals(sql string, literals []string, doubleBackslashes bool) string {
+	var b strings.Builder
+	idx := 0
+	for i := 0; i < len(sql); i++ {
+		if sql[i] == '?' && idx < len(literals) {
+			literal := literals[idx]
+			idx++
+			if doubleBackslashes {
+				literal = strings.ReplaceAll(literal, `\`, `\\`)
+			}
+			b.WriteString(literal)
+			continue
+		}
+		b.WriteByte(sql[i])
+	}
+	return b.String()
 }
 
 // DropView drop view
