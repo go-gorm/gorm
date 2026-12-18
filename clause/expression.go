@@ -69,6 +69,7 @@ func (expr NamedExpr) Build(builder Builder) {
 		idx              int
 		inName           bool
 		afterParenthesis bool
+		usedNamed        bool
 		namedMap         = make(map[string]interface{}, len(expr.Vars))
 	)
 
@@ -80,6 +81,8 @@ func (expr NamedExpr) Build(builder Builder) {
 			for k, v := range value {
 				namedMap[k] = v
 			}
+		case driver.Valuer:
+			// driver.Valuer values (e.g. sql.NullString) are SQL values, not named-arg containers.
 		default:
 			var appendFieldsToMap func(reflect.Value)
 			appendFieldsToMap = func(reflectValue reflect.Value) {
@@ -104,29 +107,44 @@ func (expr NamedExpr) Build(builder Builder) {
 	}
 
 	name := make([]byte, 0, 10)
+	flushName := func() {
+		if nv, ok := namedMap[string(name)]; ok {
+			usedNamed = true
+			if afterParenthesis {
+				processValue(builder, nv)
+			} else {
+				builder.AddVar(builder, nv)
+			}
+		} else {
+			builder.WriteByte('@')
+			builder.WriteString(string(name))
+		}
+		inName = false
+	}
 
 	for _, v := range []byte(expr.SQL) {
 		if v == '@' && !inName {
 			inName = true
 			name = name[:0]
-		} else if v == ' ' || v == ',' || v == ')' || v == '"' || v == '\'' || v == '`' || v == '\r' || v == '\n' || v == ';' {
+		} else if isNamedExprDelimiter(v) {
 			if inName {
-				if nv, ok := namedMap[string(name)]; ok {
-					if afterParenthesis {
-						processValue(builder, nv)
-					} else {
-						builder.AddVar(builder, nv)
-					}
-				} else {
-					builder.WriteByte('@')
-					builder.WriteString(string(name))
-				}
-				inName = false
+				flushName()
 			}
 
-			afterParenthesis = false
+			afterParenthesis = v == '('
 			builder.WriteByte(v)
 		} else if v == '?' && len(expr.Vars) > idx {
+			if inName {
+				if len(name) == 0 {
+					// Preserve PostgreSQL JSONB jsonpath operator "@?" literally without consuming a positional var.
+					builder.WriteString("@?")
+					inName = false
+					afterParenthesis = false
+					continue
+				}
+				flushName()
+			}
+
 			if afterParenthesis {
 				processValue(builder, expr.Vars[idx])
 			} else {
@@ -137,22 +155,53 @@ func (expr NamedExpr) Build(builder Builder) {
 		} else if inName {
 			name = append(name, v)
 		} else {
-			if v == '(' {
-				afterParenthesis = true
-			} else {
-				afterParenthesis = false
-			}
+			afterParenthesis = v == '('
 			builder.WriteByte(v)
 		}
 	}
 
 	if inName {
-		if nv, ok := namedMap[string(name)]; ok {
-			builder.AddVar(builder, nv)
-		} else {
-			builder.WriteByte('@')
-			builder.WriteString(string(name))
+		flushName()
+	}
+
+	if !usedNamed && idx < len(expr.Vars) {
+		for _, v := range expr.Vars[idx:] {
+			if isNamedArgContainer(v) {
+				continue
+			}
+			builder.AddVar(builder, sql.NamedArg{Value: v})
 		}
+	}
+}
+
+func isNamedExprDelimiter(v byte) bool {
+	switch v {
+	case ' ', ',', '(', ')', '"', '\'', '`', '\r', '\n', ';':
+		return true
+	}
+	return false
+}
+
+func isNamedArgContainer(v interface{}) bool {
+	switch value := v.(type) {
+	case sql.NamedArg:
+		return value.Name != ""
+	case map[string]interface{}:
+		return true
+	case driver.Valuer:
+		return false
+	default:
+		rv := reflect.Indirect(reflect.ValueOf(v))
+		if !rv.IsValid() || rv.Kind() != reflect.Struct {
+			return false
+		}
+		t := rv.Type()
+		for i := 0; i < t.NumField(); i++ {
+			if ast.IsExported(t.Field(i).Name) {
+				return true
+			}
+		}
+		return false
 	}
 }
 

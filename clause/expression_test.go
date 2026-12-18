@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -142,6 +143,55 @@ func TestNamedExpr(t *testing.T) {
 		SQL:    "?",
 		Vars:   []interface{}{clause.Table{Name: "table", Alias: "alias", Raw: true}},
 		Result: "table alias",
+	}, {
+		SQL:          "to_tsvector('english', name) @@ plainto_tsquery('english', $1)",
+		Vars:         []interface{}{"gorm"},
+		Result:       "to_tsvector('english', name) @@ plainto_tsquery('english', $1)",
+		ExpectedVars: []interface{}{"gorm"},
+	}, {
+		SQL:          "to_tsvector('english', name) @@ plainto_tsquery('english', ?)",
+		Vars:         []interface{}{"gorm"},
+		Result:       "to_tsvector('english', name) @@ plainto_tsquery('english', ?)",
+		ExpectedVars: []interface{}{"gorm"},
+	}, {
+		SQL:          "tsv @@plainto_tsquery(?)",
+		Vars:         []interface{}{"gorm"},
+		Result:       "tsv @@plainto_tsquery(?)",
+		ExpectedVars: []interface{}{"gorm"},
+	}, {
+		SQL:          "data @> $1 AND owner = $2",
+		Vars:         []interface{}{`{"a":1}`, sql.NullString{String: "alice", Valid: true}},
+		Result:       "data @> $1 AND owner = $2",
+		ExpectedVars: []interface{}{`{"a":1}`, sql.NullString{String: "alice", Valid: true}},
+	}, {
+		SQL:          "data @>?",
+		Vars:         []interface{}{`{"a":1}`},
+		Result:       "data @>?",
+		ExpectedVars: []interface{}{`{"a":1}`},
+	}, {
+		SQL:          "data @? '$.a' AND id = ?",
+		Vars:         []interface{}{42},
+		Result:       "data @? '$.a' AND id = ?",
+		ExpectedVars: []interface{}{42},
+	}, {
+		SQL:          "data @? ? AND id = ?",
+		Vars:         []interface{}{"$.a", 42},
+		Result:       "data @? ? AND id = ?",
+		ExpectedVars: []interface{}{"$.a", 42},
+	}, {
+		SQL:          "email = 'user@example.com' AND created_at > $1",
+		Vars:         []interface{}{time.Unix(1700000000, 0).UTC()},
+		Result:       "email = 'user@example.com' AND created_at > $1",
+		ExpectedVars: []interface{}{time.Unix(1700000000, 0).UTC()},
+	}, {
+		SQL:          "to_tsvector('english', name) @@ plainto_tsquery('english', @query)",
+		Vars:         []interface{}{sql.Named("query", "gorm")},
+		Result:       "to_tsvector('english', name) @@ plainto_tsquery('english', ?)",
+		ExpectedVars: []interface{}{"gorm"},
+	}, {
+		SQL:    "name = @notexist",
+		Vars:   []interface{}{sql.Named("name", "jinzhu"), map[string]interface{}{"other": "val"}, NamedArgument{Name1: "jinzhu"}},
+		Result: "name = @notexist",
 	}}
 
 	for idx, result := range results {

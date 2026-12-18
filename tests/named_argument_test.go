@@ -79,4 +79,14 @@ func TestNamedArg(t *testing.T) {
 	if err := DB.Where("name1 = @name OR name2 = @name", map[string]interface{}{"name": "jinzhu-new"}).First(&result8).Error; err == nil || !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Errorf("should return record not found error, but got %v", err)
 	}
+
+	// Raw SQL containing '@' operators (e.g. PostgreSQL full-text search @@ or JSONB @>/@?)
+	// must still preserve positional arguments ($1, ?).
+	dryDB := DB.Session(&gorm.Session{DryRun: true})
+	rawStmt := dryDB.Raw("SELECT id, name FROM users WHERE to_tsvector('english', name) @@ plainto_tsquery('english', $1)", "gorm").Statement
+	AssertEqual(t, rawStmt.SQL.String(), "SELECT id, name FROM users WHERE to_tsvector('english', name) @@ plainto_tsquery('english', $1)")
+	AssertEqual(t, rawStmt.Vars, []interface{}{"gorm"})
+
+	rawStmt2 := dryDB.Raw("SELECT id FROM docs WHERE data @? '$.a' AND id = ?", 42).Statement
+	AssertEqual(t, rawStmt2.Vars, []interface{}{42})
 }
