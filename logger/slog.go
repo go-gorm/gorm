@@ -114,3 +114,8 @@ func (l *slogLogger) ParamsFilter(ctx context.Context, sql string, params ...int
 	}
 	return sql, params
 }
+
+// TraceEnabled reports whether tracing is enabled for the current log level.
+func (l *slogLogger) TraceEnabled() bool {
+	return l.LogLevel > Silent
+}
