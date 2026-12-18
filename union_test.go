@@ -28,7 +28,7 @@ type unionUser struct {
 	Pets []unionPet `gorm:"foreignKey:UserID"`
 }
 
-func openUnionDB(t *testing.T) *gorm.DB {
+func setupUnionDB(t *testing.T) (*gorm.DB, []unionUser) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
@@ -36,14 +36,16 @@ func openUnionDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open db failed: %v", err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("get sql.DB failed: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
 	if err := db.AutoMigrate(&unionUser{}, &unionPet{}); err != nil {
 		t.Fatalf("migrate failed: %v", err)
 	}
-	return db
-}
-
-func TestUnion(t *testing.T) {
-	db := openUnionDB(t)
 
 	users := []unionUser{
 		{Name: "union_1", Age: 10, Pets: []unionPet{{Name: "pet_1"}}},
@@ -57,178 +59,191 @@ func TestUnion(t *testing.T) {
 	if err := db.Delete(&users[3]).Error; err != nil {
 		t.Fatalf("soft delete failed: %v", err)
 	}
+	return db, users
+}
 
-	t.Run("Union deduplicates rows", func(t *testing.T) {
-		var names []string
-		if err := db.Model(&unionUser{}).Select("name").Where("name = ?", "union_1").
-			Union(db.Model(&unionUser{}).Select("name").Where("name IN ?", []string{"union_1", "union_3", "union_deleted"})).
-			Order("name").Pluck("name", &names).Error; err != nil {
-			t.Fatalf("union pluck failed: %v", err)
-		}
-		want := []string{"union_1", "union_3"}
-		if !reflect.DeepEqual(names, want) {
-			t.Fatalf("got %v, want %v", names, want)
-		}
-	})
+func TestUnionAndUnionAll(t *testing.T) {
+	db, _ := setupUnionDB(t)
 
-	t.Run("UnionAll preserves duplicates", func(t *testing.T) {
-		var names []string
-		if err := db.Model(&unionUser{}).Select("name").Where("name = ?", "union_1").
-			UnionAll(db.Model(&unionUser{}).Select("name").Where("name IN ?", []string{"union_1", "union_3"})).
-			Pluck("name", &names).Error; err != nil {
-			t.Fatalf("union all pluck failed: %v", err)
-		}
-		sort.Strings(names)
-		want := []string{"union_1", "union_1", "union_3"}
-		if !reflect.DeepEqual(names, want) {
-			t.Fatalf("got %v, want %v", names, want)
-		}
-	})
+	var names []string
+	if err := db.Model(&unionUser{}).Select("name").Where("name = ?", "union_1").
+		Union(db.Model(&unionUser{}).Select("name").Where("name IN ?", []string{"union_1", "union_3", "union_deleted"})).
+		Order("name").Pluck("name", &names).Error; err != nil {
+		t.Fatalf("union pluck failed: %v", err)
+	}
+	if !reflect.DeepEqual(names, []string{"union_1", "union_3"}) {
+		t.Fatalf("got %v, want [union_1 union_3]", names)
+	}
 
-	t.Run("Mixed with raw SQL, named args, and clause.Expr", func(t *testing.T) {
-		var results []unionUser
-		if err := db.Where("name = ?", "union_1").
-			Union(db.Model(&unionUser{}).Where("name = ?", "union_2")).
-			UnionAll("SELECT * FROM union_users WHERE name = @name AND deleted_at IS NULL", sql.Named("name", "union_3")).
-			Order("age desc").Limit(2).Find(&results).Error; err != nil {
-			t.Fatalf("mixed union failed: %v", err)
-		}
-		if len(results) != 2 || results[0].Name != "union_3" || results[1].Name != "union_2" {
-			t.Fatalf("expected [union_3 union_2], got %+v", results)
-		}
+	var allNames []string
+	if err := db.Model(&unionUser{}).Select("name").Where("name = ?", "union_1").
+		UnionAll(db.Model(&unionUser{}).Select("name").Where("name IN ?", []string{"union_1", "union_3"})).
+		Pluck("name", &allNames).Error; err != nil {
+		t.Fatalf("union all pluck failed: %v", err)
+	}
+	sort.Strings(allNames)
+	if !reflect.DeepEqual(allNames, []string{"union_1", "union_1", "union_3"}) {
+		t.Fatalf("got %v, want [union_1 union_1 union_3]", allNames)
+	}
+}
 
-		var exprNames []string
-		if err := db.Model(&unionUser{}).Select("name").Where("name = ?", "union_1").
-			Union(clause.Expr{SQL: "SELECT name FROM union_users WHERE name = ?", Vars: []interface{}{"union_2"}}).
-			Order("name").Pluck("name", &exprNames).Error; err != nil {
-			t.Fatalf("clause.Expr union failed: %v", err)
-		}
-		if !reflect.DeepEqual(exprNames, []string{"union_1", "union_2"}) {
-			t.Fatalf("got %v, want [union_1 union_2]", exprNames)
-		}
-	})
+func TestUnionMixedWithRawSQLAndExpr(t *testing.T) {
+	db, _ := setupUnionDB(t)
 
-	t.Run("Count with Order and Scopes", func(t *testing.T) {
-		var count int64
-		if err := db.Model(&unionUser{}).Where("name = ?", "union_1").
-			UnionAll(db.Model(&unionUser{}).Where("name LIKE ?", "union_%")).
-			Order("name desc").Count(&count).Error; err != nil {
-			t.Fatalf("count failed: %v", err)
-		}
-		if count != 4 {
-			t.Fatalf("expected count 4, got %d", count)
-		}
+	var results []unionUser
+	if err := db.Where("name = ?", "union_1").
+		Union(db.Model(&unionUser{}).Where("name = ?", "union_2")).
+		UnionAll("SELECT * FROM union_users WHERE name = @name AND deleted_at IS NULL", sql.Named("name", "union_3")).
+		Order("age desc").Limit(2).Find(&results).Error; err != nil {
+		t.Fatalf("mixed union failed: %v", err)
+	}
+	if len(results) != 2 || results[0].Name != "union_3" || results[1].Name != "union_2" {
+		t.Fatalf("expected [union_3 union_2], got %+v", results)
+	}
 
-		orderScope := func(tx *gorm.DB) *gorm.DB {
-			return tx.Order("age asc")
-		}
-		var scopedCount int64
-		if err := db.Model(&unionUser{}).Select("name").Where("name = ?", "union_1").
-			Union(db.Model(&unionUser{}).Select("name").Where("name = ?", "union_2")).
-			Scopes(orderScope).Count(&scopedCount).Error; err != nil {
-			t.Fatalf("scoped count failed: %v", err)
-		}
-		if scopedCount != 2 {
-			t.Fatalf("expected scoped count 2, got %d", scopedCount)
-		}
-	})
+	var exprNames []string
+	if err := db.Model(&unionUser{}).Select("name").Where("name = ?", "union_1").
+		Union(clause.Expr{SQL: "SELECT name FROM union_users WHERE name = ?", Vars: []interface{}{"union_2"}}).
+		Order("name").Pluck("name", &exprNames).Error; err != nil {
+		t.Fatalf("clause.Expr union failed: %v", err)
+	}
+	if !reflect.DeepEqual(exprNames, []string{"union_1", "union_2"}) {
+		t.Fatalf("got %v, want [union_1 union_2]", exprNames)
+	}
+}
 
-	t.Run("First and Last", func(t *testing.T) {
-		var first, last unionUser
-		if err := db.Where("name = ?", "union_2").Union(db.Model(&unionUser{}).Where("name = ?", "union_3")).First(&first).Error; err != nil {
-			t.Fatalf("first failed: %v", err)
-		}
-		if first.ID != users[1].ID {
-			t.Fatalf("expected ID %d, got %d", users[1].ID, first.ID)
-		}
+func TestUnionCountWithOrderAndScopes(t *testing.T) {
+	db, _ := setupUnionDB(t)
 
-		if err := db.Where("name = ?", "union_1").Union(db.Model(&unionUser{}).Where("name = ?", "union_2")).Last(&last).Error; err != nil {
-			t.Fatalf("last failed: %v", err)
-		}
-		if last.ID != users[1].ID {
-			t.Fatalf("expected ID %d, got %d", users[1].ID, last.ID)
-		}
+	var count int64
+	if err := db.Model(&unionUser{}).Where("name = ?", "union_1").
+		UnionAll(db.Model(&unionUser{}).Where("name LIKE ?", "union_%")).
+		Order("name desc").Count(&count).Error; err != nil {
+		t.Fatalf("count failed: %v", err)
+	}
+	if count != 4 {
+		t.Fatalf("expected count 4, got %d", count)
+	}
 
-		first = unionUser{}
-		if err := db.Where("name = ?", "union_2").Union(db.Model(&unionUser{}).Where("name = ?", "union_3")).
-			Order("age desc").First(&first).Error; err != nil {
-			t.Fatalf("ordered first failed: %v", err)
-		}
-		if first.ID != users[2].ID {
-			t.Fatalf("expected ID %d, got %d", users[2].ID, first.ID)
-		}
-	})
+	orderScope := func(tx *gorm.DB) *gorm.DB {
+		return tx.Order("age asc")
+	}
+	var scopedCount int64
+	if err := db.Model(&unionUser{}).Select("name").Where("name = ?", "union_1").
+		Union(db.Model(&unionUser{}).Select("name").Where("name = ?", "union_2")).
+		Scopes(orderScope).Count(&scopedCount).Error; err != nil {
+		t.Fatalf("scoped count failed: %v", err)
+	}
+	if scopedCount != 2 {
+		t.Fatalf("expected scoped count 2, got %d", scopedCount)
+	}
+}
 
-	t.Run("PrimaryKeyOfDest filters combined result", func(t *testing.T) {
-		user := unionUser{}
-		user.ID = users[2].ID
-		if err := db.Where("name = ?", "union_1").Union(db.Model(&unionUser{}).Where("name = ?", "union_3")).
-			Find(&user).Error; err != nil {
-			t.Fatalf("find with dest pk failed: %v", err)
-		}
-		if user.Name != "union_3" {
-			t.Fatalf("expected union_3, got %q", user.Name)
-		}
+func TestUnionFirstAndLast(t *testing.T) {
+	db, users := setupUnionDB(t)
 
-		user = unionUser{}
-		user.ID = users[1].ID
-		err := db.Where("name = ?", "union_1").Union(db.Model(&unionUser{}).Where("name = ?", "union_3")).Take(&user).Error
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			t.Fatalf("expected ErrRecordNotFound, got %v", err)
-		}
-	})
+	var first, last unionUser
+	if err := db.Where("name = ?", "union_2").Union(db.Model(&unionUser{}).Where("name = ?", "union_3")).First(&first).Error; err != nil {
+		t.Fatalf("first failed: %v", err)
+	}
+	if first.ID != users[1].ID {
+		t.Fatalf("expected ID %d, got %d", users[1].ID, first.ID)
+	}
 
-	t.Run("FindInBatches", func(t *testing.T) {
-		var (
-			results []unionUser
-			names   []string
-			batches int
-		)
-		if err := db.Where("name = ?", "union_1").
-			UnionAll(db.Model(&unionUser{}).Where("name IN ?", []string{"union_2", "union_3"})).
-			FindInBatches(&results, 2, func(tx *gorm.DB, batch int) error {
-				batches++
-				for _, u := range results {
-					names = append(names, u.Name)
-				}
-				return nil
-			}).Error; err != nil {
-			t.Fatalf("FindInBatches failed: %v", err)
-		}
-		if batches != 2 || !reflect.DeepEqual(names, []string{"union_1", "union_2", "union_3"}) {
-			t.Fatalf("expected 2 batches [union_1 union_2 union_3], got %d batches %v", batches, names)
-		}
-	})
+	if err := db.Where("name = ?", "union_1").Union(db.Model(&unionUser{}).Where("name = ?", "union_2")).Last(&last).Error; err != nil {
+		t.Fatalf("last failed: %v", err)
+	}
+	if last.ID != users[1].ID {
+		t.Fatalf("expected ID %d, got %d", users[1].ID, last.ID)
+	}
 
-	t.Run("Preload", func(t *testing.T) {
-		var results []unionUser
-		if err := db.Preload("Pets").Where("name = ?", "union_1").
-			Union(db.Model(&unionUser{}).Where("name = ?", "union_2")).Order("id").Find(&results).Error; err != nil {
-			t.Fatalf("preload failed: %v", err)
-		}
-		if len(results) != 2 {
-			t.Fatalf("expected 2 users, got %d", len(results))
-		}
-		for idx, u := range results {
-			if len(u.Pets) != 1 || u.Pets[0].Name != users[idx].Pets[0].Name {
-				t.Fatalf("expected preloaded pet %q for %q, got %+v", users[idx].Pets[0].Name, u.Name, u.Pets)
+	first = unionUser{}
+	if err := db.Where("name = ?", "union_2").Union(db.Model(&unionUser{}).Where("name = ?", "union_3")).
+		Order("age desc").First(&first).Error; err != nil {
+		t.Fatalf("ordered first failed: %v", err)
+	}
+	if first.ID != users[2].ID {
+		t.Fatalf("expected ID %d, got %d", users[2].ID, first.ID)
+	}
+}
+
+func TestUnionPrimaryKeyOfDest(t *testing.T) {
+	db, users := setupUnionDB(t)
+
+	user := unionUser{}
+	user.ID = users[2].ID
+	if err := db.Where("name = ?", "union_1").Union(db.Model(&unionUser{}).Where("name = ?", "union_3")).
+		Find(&user).Error; err != nil {
+		t.Fatalf("find with dest pk failed: %v", err)
+	}
+	if user.Name != "union_3" {
+		t.Fatalf("expected union_3, got %q", user.Name)
+	}
+
+	user = unionUser{}
+	user.ID = users[1].ID
+	err := db.Where("name = ?", "union_1").Union(db.Model(&unionUser{}).Where("name = ?", "union_3")).Take(&user).Error
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("expected ErrRecordNotFound, got %v", err)
+	}
+}
+
+func TestUnionFindInBatches(t *testing.T) {
+	db, _ := setupUnionDB(t)
+
+	var (
+		batchResults []unionUser
+		names        []string
+		batches      int
+	)
+	if err := db.Where("name = ?", "union_1").
+		UnionAll(db.Model(&unionUser{}).Where("name IN ?", []string{"union_2", "union_3"})).
+		FindInBatches(&batchResults, 2, func(tx *gorm.DB, batch int) error {
+			batches++
+			for _, u := range batchResults {
+				names = append(names, u.Name)
 			}
-		}
-	})
+			return nil
+		}).Error; err != nil {
+		t.Fatalf("FindInBatches failed: %v", err)
+	}
+	if batches != 2 || !reflect.DeepEqual(names, []string{"union_1", "union_2", "union_3"}) {
+		t.Fatalf("expected 2 batches [union_1 union_2 union_3], got %d batches %v", batches, names)
+	}
+}
 
-	t.Run("Nil union query is ignored safely", func(t *testing.T) {
-		var results []unionUser
-		if err := db.Where("name = ?", "union_1").Union(nil).Find(&results).Error; err != nil {
-			t.Fatalf("union nil failed: %v", err)
+func TestUnionPreload(t *testing.T) {
+	db, users := setupUnionDB(t)
+
+	var preloaded []unionUser
+	if err := db.Preload("Pets").Where("name = ?", "union_1").
+		Union(db.Model(&unionUser{}).Where("name = ?", "union_2")).Order("id").Find(&preloaded).Error; err != nil {
+		t.Fatalf("preload failed: %v", err)
+	}
+	if len(preloaded) != 2 {
+		t.Fatalf("expected 2 users, got %d", len(preloaded))
+	}
+	for idx, u := range preloaded {
+		if len(u.Pets) != 1 || u.Pets[0].Name != users[idx].Pets[0].Name {
+			t.Fatalf("expected preloaded pet %q for %q, got %+v", users[idx].Pets[0].Name, u.Name, u.Pets)
 		}
-		if len(results) != 1 || results[0].Name != "union_1" {
-			t.Fatalf("expected [union_1], got %+v", results)
-		}
-	})
+	}
+}
+
+func TestUnionNilIgnored(t *testing.T) {
+	db, _ := setupUnionDB(t)
+
+	var results []unionUser
+	if err := db.Where("name = ?", "union_1").Union(nil).Find(&results).Error; err != nil {
+		t.Fatalf("union nil failed: %v", err)
+	}
+	if len(results) != 1 || results[0].Name != "union_1" {
+		t.Fatalf("expected [union_1], got %+v", results)
+	}
 }
 
 func TestUnionToSQL(t *testing.T) {
-	db := openUnionDB(t)
+	db, _ := setupUnionDB(t)
 
 	sqlStr := db.ToSQL(func(tx *gorm.DB) *gorm.DB {
 		return tx.Model(&unionUser{}).Select("name").Where("age > ?", 10).
