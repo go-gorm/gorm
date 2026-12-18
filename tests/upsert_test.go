@@ -317,6 +317,7 @@ func TestFindOrCreate(t *testing.T) {
 	}
 
 	updatedAt1 := user4.UpdatedAt
+	time.Sleep(2 * time.Millisecond)
 	DB.Where(&User{Name: "find or create 3"}).Assign("age", 55).FirstOrCreate(&user4)
 
 	if user4.Age != 55 {

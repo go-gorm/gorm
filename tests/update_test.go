@@ -54,6 +54,7 @@ func TestUpdate(t *testing.T) {
 	}
 	lastUpdatedAt = user.UpdatedAt
 
+	time.Sleep(2 * time.Millisecond)
 	if err := DB.Model(user).Update("Age", 10).Error; err != nil {
 		t.Errorf("errors happened when update: %v", err)
 	} else if user.Age != 10 {
@@ -70,6 +71,7 @@ func TestUpdate(t *testing.T) {
 	}
 
 	values := map[string]interface{}{"Active": true, "age": 5}
+	time.Sleep(2 * time.Millisecond)
 	if res := DB.Model(user).Updates(values); res.Error != nil {
 		t.Errorf("errors happened when update: %v", res.Error)
 	} else if res.RowsAffected != 1 {
@@ -89,6 +91,7 @@ func TestUpdate(t *testing.T) {
 		CheckUser(t, result2, *user)
 	}
 
+	time.Sleep(2 * time.Millisecond)
 	if err := DB.Model(user).Updates(User{Age: 2}).Error; err != nil {
 		t.Errorf("errors happened when update: %v", err)
 	} else if user.Age != 2 {
@@ -106,6 +109,7 @@ func TestUpdate(t *testing.T) {
 
 	user.Active = false
 	user.Age = 1
+	time.Sleep(2 * time.Millisecond)
 	if err := DB.Save(user).Error; err != nil {
 		t.Errorf("errors happened when update: %v", err)
 	} else if user.Age != 1 {
@@ -127,6 +131,7 @@ func TestUpdate(t *testing.T) {
 		t.Errorf("should only update one record, but got %v", rowsAffected)
 	}
 
+	time.Sleep(2 * time.Millisecond)
 	if rowsAffected := DB.Model(users).Where("age > 0").Update("name", "jinzhu").RowsAffected; rowsAffected != 3 {
 		t.Errorf("should only update one record, but got %v", rowsAffected)
 	}
@@ -142,6 +147,7 @@ func TestUpdates(t *testing.T) {
 	lastUpdatedAt := users[0].UpdatedAt
 
 	// update with map
+	time.Sleep(2 * time.Millisecond)
 	if res := DB.Model(users[0]).Updates(map[string]interface{}{"name": "updates_01_newname", "age": 100}); res.Error != nil || res.RowsAffected != 1 {
 		t.Errorf("Failed to update users")
 	}
@@ -306,6 +312,7 @@ func TestSelectWithUpdate(t *testing.T) {
 	DB.First(&result3, result.ID)
 	AssertObjEqual(t, result, result3, "Name", "Age", "UpdatedAt")
 
+	time.Sleep(2 * time.Millisecond)
 	DB.Model(&result).Select("Name", "Age", "UpdatedAt").Updates(User{Name: "update_with_select"})
 
 	if utils.AssertEqual(result.UpdatedAt, user.UpdatedAt) {
@@ -903,6 +910,7 @@ func TestUpdateFrom(t *testing.T) {
 		t.Fatalf("user's updated at should not zero, %v", users[0].UpdatedAt)
 	}
 
+	time.Sleep(2 * time.Millisecond)
 	if rowsAffected := DB.Model(&User{}).Clauses(clause.From{Tables: []clause.Table{{Name: "accounts"}}}).Where("accounts.user_id = users.id AND accounts.number = ? AND accounts.deleted_at IS NULL", users[0].Account.Number).Update("name", "franco").RowsAffected; rowsAffected != 1 {
 		t.Errorf("should only update one record, but got %v", rowsAffected)
 	}
