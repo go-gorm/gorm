@@ -69,6 +69,13 @@ type Interface interface {
 	Trace(ctx context.Context, begin time.Time, fc func() (sql string, rowsAffected int64), err error)
 }
 
+// TraceEnabler is an optional interface that loggers can implement to report
+// whether Trace calls will have any effect. When TraceEnabled returns false,
+// GORM skips timing (time.Now) and Trace closure allocation on the query hot path.
+type TraceEnabler interface {
+	TraceEnabled() bool
+}
+
 var (
 	// Discard logger will print any log to io.Discard
 	Discard = New(log.New(io.Discard, "", log.LstdFlags), Config{})
@@ -198,6 +205,11 @@ func (l *logger) ParamsFilter(ctx context.Context, sql string, params ...interfa
 	return sql, params
 }
 
+// TraceEnabled reports whether tracing is enabled for the current log level.
+func (l *logger) TraceEnabled() bool {
+	return l.LogLevel > Silent
+}
+
 type traceRecorder struct {
 	Interface
 	BeginAt      time.Time
@@ -223,4 +235,9 @@ func (l *traceRecorder) ParamsFilter(ctx context.Context, sql string, params ...
 		return sql, params
 	}
 	return RecorderParamsFilter(ctx, sql, params...)
+}
+
+// TraceEnabled always returns true so traceRecorder captures SQL statements.
+func (l *traceRecorder) TraceEnabled() bool {
+	return true
 }

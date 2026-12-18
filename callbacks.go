@@ -2,15 +2,27 @@ package gorm
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"reflect"
 	"sort"
 	"time"
 
+	"gorm.io/gorm/logger"
 	"gorm.io/gorm/schema"
 	"gorm.io/gorm/utils"
 )
+
+func traceEnabled(l logger.Interface) bool {
+	if l == nil {
+		return false
+	}
+	if te, ok := l.(logger.TraceEnabler); ok {
+		return te.TraceEnabled()
+	}
+	return true
+}
 
 func initializeCallbacks(db *DB) *callbacks {
 	return &callbacks{
@@ -79,10 +91,14 @@ func (p *processor) Execute(db *DB) *DB {
 	}
 
 	var (
-		curTime           = time.Now()
+		curTime           time.Time
 		stmt              = db.Statement
 		resetBuildClauses bool
 	)
+
+	if traceEnabled(db.Logger) {
+		curTime = time.Now()
+	}
 
 	if len(stmt.BuildClauses) == 0 {
 		stmt.BuildClauses = p.Clauses
@@ -95,7 +111,21 @@ func (p *processor) Execute(db *DB) *DB {
 
 	if db.DefaultContextTimeout > 0 {
 		if _, ok := stmt.Context.Deadline(); !ok {
-			stmt.Context, _ = context.WithTimeout(stmt.Context, db.DefaultContextTimeout)
+			origCtx := stmt.Context
+			var cancel context.CancelFunc
+			stmt.Context, cancel = context.WithTimeout(origCtx, db.DefaultContextTimeout)
+			defer func() {
+				// Keep the timeout context alive for Row()/Rows() until the caller
+				// finishes scanning or closing the returned *sql.Row / *sql.Rows.
+				if r, ok := stmt.Dest.(*sql.Row); ok && r != nil {
+					return
+				}
+				if rs, ok := stmt.Dest.(*sql.Rows); ok && rs != nil {
+					return
+				}
+				cancel()
+				stmt.Context = origCtx
+			}()
 		}
 	}
 
@@ -136,11 +166,14 @@ func (p *processor) Execute(db *DB) *DB {
 		f(db)
 	}
 
-	if stmt.SQL.Len() > 0 {
+	if stmt.SQL.Len() > 0 && traceEnabled(db.Logger) {
+		if curTime.IsZero() {
+			curTime = time.Now()
+		}
 		db.Logger.Trace(stmt.Context, curTime, func() (string, int64) {
 			sql, vars := stmt.SQL.String(), stmt.Vars
 			if filter, ok := db.Logger.(ParamsFilter); ok {
-				sql, vars = filter.ParamsFilter(stmt.Context, stmt.SQL.String(), stmt.Vars...)
+				sql, vars = filter.ParamsFilter(stmt.Context, sql, vars...)
 			}
 			return db.Dialector.Explain(sql, vars...), db.RowsAffected
 		}, db.Error)

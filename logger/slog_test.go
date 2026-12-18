@@ -28,3 +28,31 @@ func TestSlogLogger(t *testing.T) {
 		t.Error("Missing expected test file reference. 'gorm/logger/slog_test.go' should appear in caller frames.")
 	}
 }
+
+func TestSlogLoggerTraceEnabled(t *testing.T) {
+	base := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+
+	cases := []struct {
+		name string
+		l    Interface
+		want bool
+	}{
+		{"zero", NewSlogLogger(base, Config{}), false},
+		{"silent", NewSlogLogger(base, Config{LogLevel: Silent}), false},
+		{"error", NewSlogLogger(base, Config{LogLevel: Error}), true},
+		{"warn", NewSlogLogger(base, Config{LogLevel: Warn}), true},
+		{"info", NewSlogLogger(base, Config{LogLevel: Info}), true},
+		{"LogMode(Silent)", NewSlogLogger(base, Config{LogLevel: Info}).LogMode(Silent), false},
+		{"LogMode(Info)", NewSlogLogger(base, Config{LogLevel: Silent}).LogMode(Info), true},
+	}
+
+	for _, tc := range cases {
+		te, ok := tc.l.(TraceEnabler)
+		if !ok {
+			t.Fatalf("%s: does not implement TraceEnabler", tc.name)
+		}
+		if got := te.TraceEnabled(); got != tc.want {
+			t.Errorf("%s: TraceEnabled() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

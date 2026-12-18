@@ -535,12 +535,33 @@ func (db *DB) Rows() (*sql.Rows, error) {
 
 // Scan scans selected value to the struct dest
 func (db *DB) Scan(dest interface{}) (tx *DB) {
-	config := *db.Config
-	currentLogger, newLogger := config.Logger, logger.Recorder.New()
-	config.Logger = newLogger
-
 	tx = db.getInstance()
-	tx.Config = &config
+
+	if tx.DefaultContextTimeout > 0 {
+		if _, ok := tx.Statement.Context.Deadline(); !ok {
+			origCtx := tx.Statement.Context
+			var cancel context.CancelFunc
+			tx.Statement.Context, cancel = context.WithTimeout(origCtx, tx.DefaultContextTimeout)
+			defer func() {
+				cancel()
+				tx.Statement.Context = origCtx
+			}()
+		}
+	}
+
+	currentLogger := tx.Config.Logger
+	if traceEnabled(currentLogger) {
+		config := *tx.Config
+		newLogger := logger.Recorder.New()
+		config.Logger = newLogger
+		tx.Config = &config
+		defer func() {
+			currentLogger.Trace(tx.Statement.Context, newLogger.BeginAt, func() (string, int64) {
+				return newLogger.SQL, tx.RowsAffected
+			}, tx.Error)
+			tx.Logger = currentLogger
+		}()
+	}
 
 	if rows, err := tx.Rows(); err == nil {
 		defer func() {
@@ -557,10 +578,6 @@ func (db *DB) Scan(dest interface{}) (tx *DB) {
 		}
 	}
 
-	currentLogger.Trace(tx.Statement.Context, newLogger.BeginAt, func() (string, int64) {
-		return newLogger.SQL, tx.RowsAffected
-	}, tx.Error)
-	tx.Logger = currentLogger
 	return
 }
 
