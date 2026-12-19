@@ -132,9 +132,21 @@ func (p *processor) Execute(db *DB) *DB {
 		}
 	}
 
+	panicked := true
+	defer func() {
+		if panicked && !db.Config.SkipDefaultTransaction {
+			if started, ok := db.InstanceGet("gorm:started_transaction"); ok && started == true {
+				db.Rollback()
+				db.Statement.ConnPool = db.ConnPool
+				db.InstanceSet("gorm:started_transaction", false)
+			}
+		}
+	}()
+
 	for _, f := range p.fns {
 		f(db)
 	}
+	panicked = false
 
 	if stmt.SQL.Len() > 0 {
 		db.Logger.Trace(stmt.Context, curTime, func() (string, int64) {
