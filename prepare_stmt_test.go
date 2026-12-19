@@ -141,3 +141,36 @@ func TestPreparedStmtWait(t *testing.T) {
 		})
 	}
 }
+
+func TestPreparedStmtNilCacheEntry(t *testing.T) {
+	pool := newGatedPreparePool(t)
+	close(pool.release)
+	stmts := gorm.NewPreparedStmtDB(pool, 10, time.Hour)
+	defer stmts.Close()
+
+	stmts.Stmts.Set("SELECT 1", nil)
+
+	if _, err := stmts.ExecContext(context.Background(), "SELECT 1"); err != nil {
+		t.Fatalf("nil cache entry should be replaced, got %v", err)
+	}
+	if got := atomic.LoadInt32(&pool.calls); got != 1 {
+		t.Fatalf("prepared SELECT 1 %d times, want 1", got)
+	}
+
+	if _, err := stmts.ExecContext(context.Background(), "SELECT 1"); err != nil {
+		t.Fatalf("cached statement should be reused, got %v", err)
+	}
+	if got := atomic.LoadInt32(&pool.calls); got != 1 {
+		t.Fatalf("prepared SELECT 1 %d times after reuse, want 1", got)
+	}
+}
+
+func TestPreparedStmtNilStore(t *testing.T) {
+	pool := newGatedPreparePool(t)
+	stmts := &gorm.PreparedStmtDB{ConnPool: pool, Mux: &sync.RWMutex{}}
+
+	_, err := stmts.ExecContext(context.Background(), "SELECT 1")
+	if !errors.Is(err, gorm.ErrInvalidDB) {
+		t.Fatalf("got %v, want %v", err, gorm.ErrInvalidDB)
+	}
+}
