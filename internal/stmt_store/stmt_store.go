@@ -22,6 +22,23 @@ func (stmt *Stmt) Error() error {
 	return stmt.prepareErr
 }
 
+// Wait waits for preparation without cancelling the goroutine doing the work.
+func (stmt *Stmt) Wait(ctx context.Context) error {
+	// Keep the hot path for a ready statement independent of the caller's context.
+	select {
+	case <-stmt.prepared:
+		return stmt.prepareErr
+	default:
+	}
+
+	select {
+	case <-stmt.prepared:
+		return stmt.prepareErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (stmt *Stmt) Close() error {
 	<-stmt.prepared
 
@@ -49,6 +66,9 @@ type Store interface {
 
 	// Keys returns a slice of all cache keys in the store.
 	Keys() []string
+
+	// Lookup may return an in-flight statement. Call Wait before using it.
+	Lookup(key string) (*Stmt, bool)
 
 	// Get retrieves a Stmt object from the store based on the given key.
 	// Parameters:
@@ -121,8 +141,12 @@ func (s *lruStore) Keys() []string {
 	return s.lru.Keys()
 }
 
+func (s *lruStore) Lookup(key string) (*Stmt, bool) {
+	return s.lru.Get(key)
+}
+
 func (s *lruStore) Get(key string) (*Stmt, bool) {
-	stmt, ok := s.lru.Get(key)
+	stmt, ok := s.Lookup(key)
 	if ok && stmt != nil {
 		<-stmt.prepared
 	}

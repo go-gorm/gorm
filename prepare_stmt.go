@@ -63,26 +63,46 @@ func (db *PreparedStmtDB) Reset() {
 	db.Close()
 }
 
-func (db *PreparedStmtDB) prepare(ctx context.Context, conn ConnPool, isTransaction bool, query string) (_ *stmt_store.Stmt, err error) {
-	db.Mux.RLock()
-	if db.Stmts != nil {
-		if stmt, ok := db.Stmts.Get(query); ok && (!stmt.Transaction || isTransaction) {
-			db.Mux.RUnlock()
-			return stmt, stmt.Error()
-		}
+func lookupCachedStmt(store stmt_store.Store, query string) (*stmt_store.Stmt, bool) {
+	if store == nil {
+		return nil, false
 	}
+	stmt, ok := store.Lookup(query)
+	return stmt, ok && stmt != nil
+}
+
+func (db *PreparedStmtDB) prepare(ctx context.Context, conn ConnPool, isTransaction bool, query string) (*stmt_store.Stmt, error) {
+	db.Mux.RLock()
+	stmt, ok := lookupCachedStmt(db.Stmts, query)
 	db.Mux.RUnlock()
 
-	// retry
-	db.Mux.Lock()
-	if db.Stmts != nil {
-		if stmt, ok := db.Stmts.Get(query); ok && (!stmt.Transaction || isTransaction) {
-			db.Mux.Unlock()
-			return stmt, stmt.Error()
+	for {
+		if ok && stmt != nil {
+			// A second caller for the same query must not block other cache misses.
+			err := stmt.Wait(ctx)
+			if !stmt.Transaction || isTransaction {
+				return stmt, err
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 		}
-	}
 
-	return db.Stmts.New(ctx, query, isTransaction, conn, db.Mux)
+		db.Mux.Lock()
+		if db.Stmts == nil {
+			db.Mux.Unlock()
+			return nil, ErrInvalidDB
+		}
+		current, found := lookupCachedStmt(db.Stmts, query)
+		// Only replace the transaction-specific entry we already waited for.
+		// A missing or nil cache entry is treated as a miss so prepare can replace it.
+		// If another caller won the race, wait for its entry outside the lock.
+		if !found || current == stmt {
+			return db.Stmts.New(ctx, query, isTransaction, conn, db.Mux)
+		}
+		db.Mux.Unlock()
+		stmt, ok = current, true
+	}
 }
 
 func (db *PreparedStmtDB) BeginTx(ctx context.Context, opt *sql.TxOptions) (ConnPool, error) {
