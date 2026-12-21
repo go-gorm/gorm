@@ -134,7 +134,7 @@ func (p *processor) Execute(db *DB) *DB {
 
 	panicked := true
 	defer func() {
-		if panicked && !db.Config.SkipDefaultTransaction {
+		if panicked && !db.SkipDefaultTransaction {
 			if started, ok := db.InstanceGet("gorm:started_transaction"); ok && started == true {
 				db.Rollback()
 				db.Statement.ConnPool = db.ConnPool
