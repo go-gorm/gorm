@@ -19,7 +19,7 @@ func BeginTransaction(db *gorm.DB) {
 
 func CommitOrRollbackTransaction(db *gorm.DB) {
 	if !db.Config.SkipDefaultTransaction {
-		if _, ok := db.InstanceGet("gorm:started_transaction"); ok {
+		if started, ok := db.InstanceGet("gorm:started_transaction"); ok && started == true {
 			if db.Error != nil {
 				db.Rollback()
 			} else {
@@ -27,6 +27,7 @@ func CommitOrRollbackTransaction(db *gorm.DB) {
 			}
 
 			db.Statement.ConnPool = db.ConnPool
+			db.InstanceSet("gorm:started_transaction", false)
 		}
 	}
 }
