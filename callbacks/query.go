@@ -268,9 +268,44 @@ func BuildQuerySQL(db *gorm.DB) {
 			db.Statement.AddClauseIfNotExists(clause.From{})
 		}
 
+		if _, ok := db.Statement.Clauses["gorm:count_distinct"]; ok {
+			if _, grouped := db.Statement.Clauses["GROUP BY"]; !grouped {
+				buildDistinctCount(db.Statement, clauseSelect)
+				return
+			}
+		}
+
 		db.Statement.AddClauseIfNotExists(clauseSelect)
 
 		db.Statement.Build(db.Statement.BuildClauses...)
+	}
+}
+
+// Count distinct rows, including those containing NULL, without dialect-specific tuple syntax.
+func buildDistinctCount(stmt *gorm.Statement, projection clause.Select) {
+	// Association joins add columns for scanning that aren't part of the distinct key.
+	projection.Columns = projection.Columns[:len(stmt.Selects)]
+	stmt.AddClause(projection)
+
+	// Keep pagination and locking on the outer query, as for a single-column count.
+	clauses := stmt.BuildClauses
+	split := len(clauses)
+	for i, name := range clauses {
+		if _, ok := stmt.Clauses[name]; ok && (name == "LIMIT" || name == "FOR") {
+			split = i
+			break
+		}
+	}
+	stmt.SQL.WriteString("SELECT count(*) FROM (")
+	stmt.Build(clauses[:split]...)
+	stmt.SQL.WriteString(") AS distinct_rows")
+	if split < len(clauses) {
+		// The derived table has no model primary key for dialects that order paginated queries.
+		modelSchema := stmt.Schema
+		stmt.Schema = nil
+		stmt.SQL.WriteByte(' ')
+		stmt.Build(clauses[split:]...)
+		stmt.Schema = modelSchema
 	}
 }
 

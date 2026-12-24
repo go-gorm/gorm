@@ -66,6 +66,23 @@ func TestDistinct(t *testing.T) {
 		t.Errorf("failed to query users count, got error: %v, count %v", err, count)
 	}
 
+	if err := DB.Model(&User{}).Distinct("Name", "Age").Where("name like ?", "distinct%").
+		Limit(1).Count(&count).Error; err != nil || count != int64(len(results)) {
+		t.Errorf("counting distinct name and age pairs: got %d, want %d, error: %v", count, len(results), err)
+	}
+
+	// All the users have a NULL company_id. Each distinct name still contributes one row.
+	var pairs []User
+	if err := DB.Model(&User{}).Distinct("users.name, users.company_id").Where("name like ?", "distinct%").
+		Order("users.name").Count(&count).Find(&pairs).Error; err != nil || count != 3 || len(pairs) != 3 {
+		t.Errorf("counting and finding distinct pairs: count %d, rows %d, error: %v", count, len(pairs), err)
+	}
+
+	if err := DB.Model(&User{}).Distinct("name", "age").Where("name like ?", "distinct%").
+		Group("name").Count(&count).Error; err != nil || count != 3 {
+		t.Errorf("counting groups: got %d, want 3, error: %v", count, err)
+	}
+
 	dryDB := DB.Session(&gorm.Session{DryRun: true})
 	r := dryDB.Distinct("u.id, u.*").Table("user_speaks as s").Joins("inner join users as u on u.id = s.user_id").Where("s.language_code ='US' or s.language_code ='ES'").Find(&User{})
 	if !regexp.MustCompile(`SELECT DISTINCT u\.id, u\.\* FROM user_speaks as s inner join users as u`).MatchString(r.Statement.SQL.String()) {

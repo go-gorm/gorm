@@ -473,8 +473,14 @@ func (db *DB) Count(count *int64) (tx *DB) {
 	} else if !strings.HasPrefix(strings.TrimSpace(strings.ToLower(tx.Statement.Selects[0])), "count(") {
 		expr := clause.Expr{SQL: "count(*)"}
 
-		if len(tx.Statement.Selects) == 1 {
-			dbName := tx.Statement.Selects[0]
+		selects := tx.Statement.Selects
+		// Distinct accepts separate columns or a comma-separated list. Leave function calls alone.
+		if tx.Statement.Distinct && (len(selects) > 1 ||
+			(strings.Contains(selects[0], ",") && !strings.ContainsAny(selects[0], "()"))) {
+			tx.Statement.Clauses["gorm:count_distinct"] = clause.Clause{}
+			defer delete(tx.Statement.Clauses, "gorm:count_distinct")
+		} else if len(selects) == 1 {
+			dbName := selects[0]
 			fields := strings.FieldsFunc(dbName, utils.IsInvalidDBNameChar)
 			if len(fields) == 1 || (len(fields) == 3 && (strings.ToUpper(fields[1]) == "AS" || fields[1] == ".")) {
 				if tx.Statement.Parse(tx.Statement.Model) == nil {
