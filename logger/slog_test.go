@@ -28,3 +28,24 @@ func TestSlogLogger(t *testing.T) {
 		t.Error("Missing expected test file reference. 'gorm/logger/slog_test.go' should appear in caller frames.")
 	}
 }
+
+func TestSlogLoggerSlowQueryLevel(t *testing.T) {
+	var buf bytes.Buffer
+	logger := NewSlogLogger(slog.New(slog.NewTextHandler(&buf, nil)), Config{
+		LogLevel:      Error,
+		SlowThreshold: time.Second,
+	})
+	begin := time.Now().Add(-2 * time.Second)
+	query := func() (string, int64) { return "SELECT 1", 1 }
+
+	logger.Trace(context.Background(), begin, query, nil)
+	if buf.Len() != 0 {
+		t.Errorf("unexpected slow query log at Error level: %s", buf.String())
+	}
+
+	buf.Reset()
+	logger.LogMode(Warn).Trace(context.Background(), begin, query, nil)
+	if !strings.Contains(buf.String(), "level=WARN") {
+		t.Errorf("expected a slow query warning at Warn level, got %q", buf.String())
+	}
+}

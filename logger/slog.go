@@ -79,7 +79,7 @@ func (l *slogLogger) Trace(ctx context.Context, begin time.Time, fc func() (sql 
 			Value: slog.GroupValue(fields...),
 		})
 
-	case l.SlowThreshold != 0 && elapsed > l.SlowThreshold:
+	case l.SlowThreshold != 0 && elapsed > l.SlowThreshold && l.LogLevel >= Warn:
 		l.log(ctx, slog.LevelWarn, "SQL executed", slog.Attr{
 			Key:   "trace",
 			Value: slog.GroupValue(fields...),
