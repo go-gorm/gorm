@@ -48,7 +48,7 @@ const numBuckets = 100
 //
 // Providing 0 TTL turns expiring off.
 //
-// Delete expired entries every 1/100th of ttl value. Goroutine which deletes expired entries runs indefinitely.
+// Expiration runs only while the cache has entries.
 func NewLRU[K comparable, V any](size int, onEvict EvictCallback[K, V], ttl time.Duration) *LRU[K, V] {
 	if size < 0 {
 		size = 0
@@ -63,7 +63,6 @@ func NewLRU[K comparable, V any](size int, onEvict EvictCallback[K, V], ttl time
 		evictList: NewList[K, V](),
 		items:     make(map[K]*Entry[K, V]),
 		onEvict:   onEvict,
-		done:      make(chan struct{}),
 	}
 
 	// initialize the buckets
@@ -72,24 +71,6 @@ func NewLRU[K comparable, V any](size int, onEvict EvictCallback[K, V], ttl time
 		res.buckets[i] = bucket[K, V]{entries: make(map[K]*Entry[K, V])}
 	}
 
-	// enable deleteExpired() running in separate goroutine for cache with non-zero TTL
-	//
-	// Important: done channel is never closed, so deleteExpired() goroutine will never exit,
-	// it's decided to add functionality to close it in the version later than v2.
-	if res.ttl != noEvictionTTL {
-		go func(done <-chan struct{}) {
-			ticker := time.NewTicker(res.ttl / numBuckets)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-done:
-					return
-				case <-ticker.C:
-					res.deleteExpired()
-				}
-			}
-		}(res.done)
-	}
 	return &res
 }
 
@@ -110,6 +91,7 @@ func (c *LRU[K, V]) Purge() {
 		}
 	}
 	c.evictList.Init()
+	c.stopCleanup()
 }
 
 // Add adds a value to the cache. Returns true if an eviction occurred.
@@ -134,6 +116,10 @@ func (c *LRU[K, V]) Add(key K, value V) (evicted bool) {
 	ent := c.evictList.PushFrontExpirable(key, value, now.Add(c.ttl))
 	c.items[key] = ent
 	c.addToBucket(ent) // adds the entry to the appropriate bucket and sets entry.expireBucket
+	if len(c.items) == 1 && c.ttl != noEvictionTTL {
+		c.done = make(chan struct{})
+		go c.cleanup(c.done)
+	}
 
 	evict := c.size > 0 && c.evictList.Length() > c.size
 	// Verify size not exceeded
@@ -290,17 +276,13 @@ func (c *LRU[K, V]) Resize(size int) (evicted int) {
 	return diff
 }
 
-// Close destroys cleanup goroutine. To clean up the cache, run Purge() before Close().
-// func (c *LRU[K, V]) Close() {
-//	c.mu.Lock()
-//	defer c.mu.Unlock()
-//	select {
-//	case <-c.done:
-//		return
-//	default:
-//	}
-//	close(c.done)
-// }
+// stopCleanup is called with the lock held when the cache becomes empty.
+func (c *LRU[K, V]) stopCleanup() {
+	if c.done != nil {
+		close(c.done)
+		c.done = nil
+	}
+}
 
 // removeOldest removes the oldest item from the cache. Has to be called with lock!
 func (c *LRU[K, V]) removeOldest() {
@@ -314,28 +296,42 @@ func (c *LRU[K, V]) removeElement(e *Entry[K, V]) {
 	c.evictList.Remove(e)
 	delete(c.items, e.Key)
 	c.removeFromBucket(e)
+	if len(c.items) == 0 {
+		c.stopCleanup()
+	}
 	if c.onEvict != nil {
 		c.onEvict(e.Key, e.Value)
 	}
 }
 
-// deleteExpired deletes expired records from the oldest bucket, waiting for the newest entry
-// in it to expire first.
-func (c *LRU[K, V]) deleteExpired() {
-	c.mu.Lock()
-	bucketIdx := c.nextCleanupBucket
-	timeToExpire := time.Until(c.buckets[bucketIdx].newestEntry)
-	// wait for newest entry to expire before cleanup without holding lock
-	if timeToExpire > 0 {
-		c.mu.Unlock()
-		time.Sleep(timeToExpire)
-		c.mu.Lock()
+func (c *LRU[K, V]) cleanup(done <-chan struct{}) {
+	interval := c.ttl / numBuckets
+	if interval == 0 {
+		interval = time.Nanosecond
 	}
-	for _, ent := range c.buckets[bucketIdx].entries {
-		c.removeElement(ent)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			c.mu.Lock()
+			// The cache may have been emptied and reused while this tick waited.
+			if c.done != done {
+				c.mu.Unlock()
+				return
+			}
+			bucket := &c.buckets[c.nextCleanupBucket]
+			if !time.Now().Before(bucket.newestEntry) {
+				for _, ent := range bucket.entries {
+					c.removeElement(ent)
+				}
+				c.nextCleanupBucket = (c.nextCleanupBucket + 1) % numBuckets
+			}
+			c.mu.Unlock()
+		}
 	}
-	c.nextCleanupBucket = (c.nextCleanupBucket + 1) % numBuckets
-	c.mu.Unlock()
 }
 
 // addToBucket adds entry to expire bucket so that it will be cleaned up when the time comes. Has to be called with lock!
