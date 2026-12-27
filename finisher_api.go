@@ -73,6 +73,9 @@ func (db *DB) CreateInBatches(value interface{}, batchSize int) (tx *DB) {
 		}
 
 		tx.RowsAffected = rowsAffected
+		if tx.Error == nil && tx.Statement.Result != nil {
+			tx.Statement.Result.RowsAffected = rowsAffected
+		}
 	default:
 		tx = db.getInstance()
 		tx.Statement.Dest = value
