@@ -17,11 +17,11 @@ func (update Update) Build(builder Builder) {
 		builder.WriteByte(' ')
 	}
 
-	if update.Table.Name == "" {
-		builder.WriteQuoted(currentTable)
-	} else {
-		builder.WriteQuoted(update.Table)
+	table := update.Table
+	if table.Name == "" {
+		table.Name = CurrentTable
 	}
+	builder.WriteQuoted(table)
 }
 
 // MergeClause merge update clause
@@ -31,7 +31,13 @@ func (update Update) MergeClause(clause *Clause) {
 			update.Modifier = v.Modifier
 		}
 		if update.Table.Name == "" {
-			update.Table = v.Table
+			update.Table.Name = v.Table.Name
+			if update.Table.Alias == "" {
+				update.Table.Alias = v.Table.Alias
+			}
+			if !update.Table.Raw {
+				update.Table.Raw = v.Table.Raw
+			}
 		}
 	}
 	clause.Expression = update

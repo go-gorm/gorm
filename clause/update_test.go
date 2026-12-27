@@ -25,6 +25,53 @@ func TestUpdate(t *testing.T) {
 			[]clause.Interface{clause.Update{Table: clause.Table{Name: "products"}, Modifier: "LOW_PRIORITY"}},
 			"UPDATE LOW_PRIORITY `products`", nil,
 		},
+		{
+			[]clause.Interface{clause.Update{Table: clause.Table{Alias: "u"}}},
+			"UPDATE `users` `u`", nil,
+		},
+		{
+			[]clause.Interface{clause.Update{Table: clause.Table{Raw: true}}},
+			"UPDATE users", nil,
+		},
+		{
+			[]clause.Interface{clause.Update{Table: clause.Table{Alias: "u", Raw: true}}},
+			"UPDATE users u", nil,
+		},
+		{
+			[]clause.Interface{
+				clause.Update{Table: clause.Table{Name: "products"}},
+				clause.Update{Table: clause.Table{Alias: "p"}},
+			},
+			"UPDATE `products` `p`", nil,
+		},
+		{
+			[]clause.Interface{
+				clause.Update{Table: clause.Table{Name: "products"}},
+				clause.Update{Table: clause.Table{Raw: true}},
+			},
+			"UPDATE products", nil,
+		},
+		{
+			[]clause.Interface{
+				clause.Update{Table: clause.Table{Name: "products", Alias: "p", Raw: true}},
+				clause.Update{Modifier: "LOW_PRIORITY"},
+			},
+			"UPDATE LOW_PRIORITY products p", nil,
+		},
+		{
+			[]clause.Interface{
+				clause.Update{Table: clause.Table{Name: "products", Alias: "p"}},
+				clause.Update{Table: clause.Table{Alias: "q"}},
+			},
+			"UPDATE `products` `q`", nil,
+		},
+		{
+			[]clause.Interface{
+				clause.Update{Table: clause.Table{Name: "products", Alias: "p", Raw: true}},
+				clause.Update{Table: clause.Table{Name: "orders"}},
+			},
+			"UPDATE `orders`", nil,
+		},
 	}
 
 	for idx, result := range results {

@@ -18,11 +18,11 @@ func (insert Insert) Build(builder Builder) {
 	}
 
 	builder.WriteString("INTO ")
-	if insert.Table.Name == "" {
-		builder.WriteQuoted(currentTable)
-	} else {
-		builder.WriteQuoted(insert.Table)
+	table := insert.Table
+	if table.Name == "" {
+		table.Name = CurrentTable
 	}
+	builder.WriteQuoted(table)
 }
 
 // MergeClause merge insert clause
@@ -32,7 +32,13 @@ func (insert Insert) MergeClause(clause *Clause) {
 			insert.Modifier = v.Modifier
 		}
 		if insert.Table.Name == "" {
-			insert.Table = v.Table
+			insert.Table.Name = v.Table.Name
+			if insert.Table.Alias == "" {
+				insert.Table.Alias = v.Table.Alias
+			}
+			if !insert.Table.Raw {
+				insert.Table.Raw = v.Table.Raw
+			}
 		}
 	}
 	clause.Expression = insert
