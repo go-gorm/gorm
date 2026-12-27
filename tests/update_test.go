@@ -54,6 +54,8 @@ func TestUpdate(t *testing.T) {
 	}
 	lastUpdatedAt = user.UpdatedAt
 
+	// the MySQL dialector rounds NowFunc to milliseconds, so two writes in the same millisecond share UpdatedAt
+	time.Sleep(2 * time.Millisecond)
 	if err := DB.Model(user).Update("Age", 10).Error; err != nil {
 		t.Errorf("errors happened when update: %v", err)
 	} else if user.Age != 10 {
@@ -127,6 +129,8 @@ func TestUpdate(t *testing.T) {
 		t.Errorf("should only update one record, but got %v", rowsAffected)
 	}
 
+	// MySQL does not count a row whose name and UpdatedAt both stay the same
+	time.Sleep(2 * time.Millisecond)
 	if rowsAffected := DB.Model(users).Where("age > 0").Update("name", "jinzhu").RowsAffected; rowsAffected != 3 {
 		t.Errorf("should only update one record, but got %v", rowsAffected)
 	}
@@ -142,6 +146,7 @@ func TestUpdates(t *testing.T) {
 	lastUpdatedAt := users[0].UpdatedAt
 
 	// update with map
+	time.Sleep(2 * time.Millisecond)
 	if res := DB.Model(users[0]).Updates(map[string]interface{}{"name": "updates_01_newname", "age": 100}); res.Error != nil || res.RowsAffected != 1 {
 		t.Errorf("Failed to update users")
 	}
