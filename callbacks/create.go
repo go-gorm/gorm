@@ -68,6 +68,9 @@ func Create(config *Config) func(db *gorm.DB) {
 			db.Statement.SQL.Grow(180)
 			db.Statement.AddClauseIfNotExists(clause.Insert{})
 			db.Statement.AddClause(ConvertToCreateValues(db.Statement))
+			if db.Error != nil {
+				return
+			}
 
 			db.Statement.Build(db.Statement.BuildClauses...)
 		}
