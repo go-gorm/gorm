@@ -25,6 +25,8 @@ func TestNonStdPrimaryKeyAndDefaultValues(t *testing.T) {
 	DB.Save(&animal)
 	updatedAt1 := animal.UpdatedAt
 
+	// the MySQL dialector rounds NowFunc to milliseconds, so two saves in the same millisecond share UpdatedAt
+	time.Sleep(2 * time.Millisecond)
 	DB.Save(&animal).Update("name", "Francis")
 	if updatedAt1.Format(time.RFC3339Nano) == animal.UpdatedAt.Format(time.RFC3339Nano) {
 		t.Errorf("UpdatedAt should be updated")

@@ -3,6 +3,8 @@ package tests_test
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
 	"math/rand"
 	"reflect"
@@ -1764,6 +1766,77 @@ func TestMigrateView(t *testing.T) {
 	}
 	if err := DB.Migrator().DropView("users_view"); err != nil {
 		t.Fatalf("Failed to drop view, got %v", err)
+	}
+
+	// CVE-2026-142187: an inlined value with a backslash keeps its exact text and cannot end its literal, on MySQL
+	// and MariaDB in either sql_mode.
+	user := *GetUser(`view\path\`, Config{})
+	DB.Create(&user)
+	defer DB.Unscoped().Delete(&user)
+	checkBackslashView(t, DB, user.ID)
+	if DB.Dialector.Name() == "mysql" {
+		if err := DB.Connection(func(tx *gorm.DB) error {
+			if err := tx.Exec("SET SESSION sql_mode = CONCAT(@@SESSION.sql_mode, ',NO_BACKSLASH_ESCAPES')").Error; err != nil {
+				return err
+			}
+			checkBackslashView(t, tx.Session(&gorm.Session{}), user.ID)
+			return nil
+		}); err != nil {
+			t.Fatalf("Failed to run with NO_BACKSLASH_ESCAPES, got %v", err)
+		}
+	}
+
+	// The sqlserver driver has a CreateView of its own.
+	if DB.Dialector.Name() != "sqlserver" {
+		var calls int
+		query = DB.Model(&User{}).Where("name = ?", failingValuer{calls: &calls})
+		if err := DB.Migrator().CreateView("users_valuer_view", gorm.ViewOption{Query: query}); err == nil || calls != 1 {
+			DB.Migrator().DropView("users_valuer_view")
+			t.Errorf("CreateView should return the Valuer error after one call, got %v after %d calls", err, calls)
+		}
+	}
+}
+
+type failingValuer struct{ calls *int }
+
+func (v failingValuer) Value() (driver.Value, error) {
+	*v.calls++
+	return nil, errors.New("failing valuer")
+}
+
+// formattedName prints its own text through fmt.Formatter, as ExplainSQL's %v does, and something else through String.
+type formattedName string
+
+func (n formattedName) String() string { return "not the name" }
+
+func (n formattedName) Format(s fmt.State, _ rune) { fmt.Fprint(s, string(n)) }
+
+func checkBackslashView(t *testing.T, db *gorm.DB, wantID uint) {
+	t.Helper()
+	cases := []struct {
+		name  string
+		value interface{}
+		want  []uint
+	}{
+		{"ordinary path", `view\path\`, []uint{wantID}},
+		{"Formatter and Stringer", formattedName(`view\path\`), []uint{wantID}},
+		{"quote after a backslash", `\' OR 1=1 -- `, nil},
+	}
+	for _, c := range cases {
+		query := db.Model(&User{}).Select("id").Where("name = ?", c.value)
+		if err := db.Migrator().CreateView("users_backslash_view", gorm.ViewOption{Query: query}); err != nil {
+			t.Fatalf("%s: failed to create view, got %v", c.name, err)
+		}
+		var ids []uint
+		if err := db.Table("users_backslash_view").Pluck("id", &ids).Error; err != nil {
+			t.Fatalf("%s: failed to read view, got %v", c.name, err)
+		}
+		if fmt.Sprint(ids) != fmt.Sprint(c.want) {
+			t.Errorf("%s: view returned ids %v, want %v", c.name, ids, c.want)
+		}
+		if err := db.Migrator().DropView("users_backslash_view"); err != nil {
+			t.Fatalf("%s: failed to drop view, got %v", c.name, err)
+		}
 	}
 }
 
