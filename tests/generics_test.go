@@ -655,6 +655,21 @@ func TestGenericsPreloads(t *testing.T) {
 	}
 }
 
+func TestGenericsPreloadAssociations(t *testing.T) {
+	ctx := context.Background()
+	db := gorm.G[User](DB)
+	user := GetUser("generics_preload_associations", Config{Company: true, Pets: 2, Friends: 1})
+	if err := db.Create(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := db.Preload(clause.Associations, nil).Where("id = ?", user.ID).First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	CheckUser(t, got, *user)
+}
+
 func TestGenericsNestedPreloads(t *testing.T) {
 	user := *GetUser("generics_nested_preload", Config{Pets: 2})
 	user.Friends = []*User{GetUser("generics_nested_preload", Config{Pets: 5})}
