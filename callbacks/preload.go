@@ -278,9 +278,12 @@ func preload(tx *gorm.DB, rel *schema.Relationship, conds []interface{}, preload
 		tx = tx.Model(reflectResults.Addr().Interface()).Where(clause.IN{Column: column, Values: values})
 
 		for _, cond := range conds {
-			if fc, ok := cond.(func(*gorm.DB) *gorm.DB); ok {
+			switch fc := cond.(type) {
+			case func(*gorm.DB) *gorm.DB:
 				tx = fc(tx)
-			} else {
+			case func(*gorm.DB, *schema.Relationship) *gorm.DB:
+				tx = fc(tx, rel)
+			default:
 				inlineConds = append(inlineConds, cond)
 			}
 		}
