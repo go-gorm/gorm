@@ -16,32 +16,32 @@ func (Values) Name() string {
 func (values Values) Build(builder Builder) {
 	if len(values.Columns) > 0 {
 		if len(values.Values) == 0 {
-			builder.AddError(errors.New("insert columns specified without values"))
+			_ = builder.AddError(errors.New("insert columns specified without values"))
 			return
 		}
 
-		builder.WriteByte('(')
+		_ = builder.WriteByte('(')
 		for idx, column := range values.Columns {
 			if idx > 0 {
-				builder.WriteByte(',')
+				_ = builder.WriteByte(',')
 			}
 			builder.WriteQuoted(column)
 		}
-		builder.WriteString(") ")
+		_, _ = builder.WriteString(") ")
 	} else if !values.hasValues() {
-		builder.WriteString("DEFAULT VALUES")
+		_, _ = builder.WriteString("DEFAULT VALUES")
 		return
 	}
 
-	builder.WriteString("VALUES ")
+	_, _ = builder.WriteString("VALUES ")
 	for idx, value := range values.Values {
 		if idx > 0 {
-			builder.WriteByte(',')
+			_ = builder.WriteByte(',')
 		}
 
-		builder.WriteByte('(')
+		_ = builder.WriteByte('(')
 		builder.AddVar(builder, value...)
-		builder.WriteByte(')')
+		_ = builder.WriteByte(')')
 	}
 }
 
