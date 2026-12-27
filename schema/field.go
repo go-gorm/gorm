@@ -862,9 +862,16 @@ func (field *Field) setupValuerAndSetter(modelType reflect.Type) {
 			field.Set = func(ctx context.Context, value reflect.Value, v interface{}) error {
 				switch data := v.(type) {
 				case **time.Time:
-					if data != nil && *data != nil {
-						field.ReflectValueOf(ctx, value).Set(reflect.ValueOf(*data))
+					if data == nil {
+						return nil
 					}
+					if *data == nil {
+						// ReflectValueOf would allocate a missing embedded struct.
+						if _, zero := field.ValueOf(ctx, value); zero {
+							return nil
+						}
+					}
+					field.ReflectValueOf(ctx, value).Set(reflect.ValueOf(*data))
 				case time.Time:
 					fieldValue := field.ReflectValueOf(ctx, value)
 					if fieldValue.IsNil() {

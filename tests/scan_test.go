@@ -16,6 +16,36 @@ type PersonAddressInfo struct {
 	Address *Address `gorm:"embedded"`
 }
 
+func TestReloadNullTimePointer(t *testing.T) {
+	user := User{Name: "ReloadNullTime", Birthday: Now()}
+	if err := DB.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	var result User
+	if err := DB.First(&result, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if result.Birthday == nil {
+		t.Fatal("expected a birthday before the update")
+	}
+
+	if err := DB.Model(&user).Update("birthday", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := DB.Select("id").First(&result, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if result.Birthday == nil {
+		t.Fatal("an unselected field should be left unchanged")
+	}
+	if err := DB.First(&result, user.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if result.Birthday != nil {
+		t.Fatalf("expected NULL to clear the birthday, got %v", result.Birthday)
+	}
+}
+
 func TestScan(t *testing.T) {
 	user1 := User{Name: "ScanUser1", Age: 1}
 	user2 := User{Name: "ScanUser2", Age: 10}
