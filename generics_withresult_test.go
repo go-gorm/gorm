@@ -49,3 +49,21 @@ func TestWithResultIncludesError(t *testing.T) {
 	}
 }
 
+func TestWithResultCreateInBatchesRowsAffected(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open db failed: %v", err)
+	}
+	if err := db.AutoMigrate(&withResultUser{}); err != nil {
+		t.Fatalf("migrate failed: %v", err)
+	}
+
+	users := []withResultUser{{Name: "one"}, {Name: "two"}, {Name: "three"}}
+	result := gorm.WithResult()
+	if err := gorm.G[withResultUser](db, result).CreateInBatches(context.Background(), &users, 2); err != nil {
+		t.Fatalf("create in batches failed: %v", err)
+	}
+	if result.RowsAffected != int64(len(users)) {
+		t.Fatalf("expected %d rows affected, got %d", len(users), result.RowsAffected)
+	}
+}
