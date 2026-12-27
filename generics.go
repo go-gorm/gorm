@@ -183,13 +183,10 @@ func (g *g[T]) apply(ctx context.Context) *DB {
 }
 
 func (c *g[T]) Raw(sql string, values ...interface{}) ExecInterface[T] {
-	return execG[T]{g: &g[T]{
-		db: c.db,
-		ops: append(c.ops, func(db *DB) *DB {
-			var r T
-			return db.Model(r).Raw(sql, values...)
-		}),
-	}}
+	return c.with(func(db *DB) *DB {
+		var r T
+		return db.Model(r).Raw(sql, values...)
+	}).execG
 }
 
 func (c *g[T]) Exec(ctx context.Context, sql string, values ...interface{}) error {
