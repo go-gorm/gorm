@@ -338,6 +338,14 @@ func TestFindInBatchesWithOffsetLimit(t *testing.T) {
 		lastBatch    int
 	)
 
+	// An explicit zero limit must not invoke the callback.
+	if result := DB.Limit(0).Where("name = ?", users[0].Name).FindInBatches(&sub, 2, func(tx *gorm.DB, batch int) error {
+		t.Error("unexpected batch for Limit(0)")
+		return nil
+	}); result.Error != nil || result.RowsAffected != 0 {
+		t.Errorf("Limit(0): got error %v, rows affected: %v", result.Error, result.RowsAffected)
+	}
+
 	// offset limit
 	if result := DB.Offset(3).Limit(5).Where("name = ?", users[0].Name).FindInBatches(&sub, 2, func(tx *gorm.DB, batch int) error {
 		results = append(results, sub...)
