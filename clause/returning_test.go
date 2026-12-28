@@ -18,7 +18,8 @@ func TestReturning(t *testing.T) {
 				[]clause.Column{clause.PrimaryColumn},
 			}},
 			"SELECT * FROM `users` RETURNING `users`.`id`", nil,
-		}, {
+		},
+		{
 			[]clause.Interface{clause.Select{}, clause.From{}, clause.Returning{
 				[]clause.Column{clause.PrimaryColumn},
 			}, clause.Returning{
@@ -48,5 +49,16 @@ func TestReturning(t *testing.T) {
 		t.Run(fmt.Sprintf("case #%v", idx), func(t *testing.T) {
 			checkBuildClauses(t, result.Clauses, result.Result, result.Vars)
 		})
+	}
+}
+
+func TestReturningAllocatedEmpty(t *testing.T) {
+	for _, cols := range [][]clause.Column{nil, {}, make([]clause.Column, 0, 3)} {
+		checkBuildClauses(t, []clause.Interface{
+			clause.Select{},
+			clause.From{},
+			clause.Returning{Columns: cols},
+			clause.Returning{Columns: []clause.Column{{Name: "amount"}}},
+		}, "SELECT * FROM `users` RETURNING *", nil)
 	}
 }
