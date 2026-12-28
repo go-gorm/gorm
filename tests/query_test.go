@@ -821,9 +821,11 @@ func TestSelect(t *testing.T) {
 		t.Fatalf("Build Select with func, but got %v", r.Statement.SQL.String())
 	}
 
-	if _, err := DB.Table("users").Select("COALESCE(age,?)", "42").Rows(); err != nil {
+	rows, err := DB.Table("users").Select("COALESCE(age,?)", "42").Rows()
+	if err != nil {
 		t.Fatalf("Failed, got error: %v", err)
 	}
+	defer rows.Close()
 
 	r = dryDB.Select("u.*").Table("users as u").First(&User{}, user.ID)
 	if !regexp.MustCompile(`SELECT u\.\* FROM .*users.*`).MatchString(r.Statement.SQL.String()) {
