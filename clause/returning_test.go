@@ -50,3 +50,13 @@ func TestReturning(t *testing.T) {
 		})
 	}
 }
+
+func TestReturningAllocatedEmpty(t *testing.T) {
+	for _, cols := range [][]clause.Column{nil, {}, make([]clause.Column, 0, 3)} {
+		checkBuildClauses(t, []clause.Interface{
+			clause.Select{}, clause.From{},
+			clause.Returning{Columns: cols},
+			clause.Returning{Columns: []clause.Column{{Name: "amount"}}},
+		}, "SELECT * FROM `users` RETURNING *", nil)
+	}
+}
