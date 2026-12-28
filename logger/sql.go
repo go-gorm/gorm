@@ -151,20 +151,22 @@ func ExplainSQL(sql string, numericPlaceholder *regexp.Regexp, escaper string, a
 	}
 
 	if numericPlaceholder == nil {
-		var idx int
-		var newSQL strings.Builder
-
-		for _, v := range []byte(sql) {
-			if v == '?' {
-				if len(vars) > idx {
-					newSQL.WriteString(vars[idx])
-					idx++
-					continue
-				}
-			}
-			newSQL.WriteByte(v)
+		if len(vars) == 0 {
+			return sql
 		}
 
+		var newSQL strings.Builder
+		newSQL.Grow(len(sql))
+		for _, v := range vars {
+			before, after, found := strings.Cut(sql, "?")
+			if !found {
+				break
+			}
+			newSQL.WriteString(before)
+			newSQL.WriteString(v)
+			sql = after
+		}
+		newSQL.WriteString(sql)
 		sql = newSQL.String()
 	} else {
 		sql = numericPlaceholder.ReplaceAllString(sql, "$$$1$$")

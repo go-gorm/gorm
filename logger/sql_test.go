@@ -131,3 +131,41 @@ func TestExplainSQL(t *testing.T) {
 		}
 	}
 }
+
+func TestExplainSQLQuestionMarks(t *testing.T) {
+	for _, tt := range []struct {
+		sql  string
+		vars []interface{}
+		want string
+	}{
+		{"SELECT ?", nil, "SELECT ?"},
+		{"SELECT 1", []interface{}{2}, "SELECT 1"},
+		{"??, ?", []interface{}{1, 2}, "12, ?"},
+		{"SELECT '한글', ?", []interface{}{"a?'b", 2}, "SELECT '한글', 'a?''b'"},
+	} {
+		if got := logger.ExplainSQL(tt.sql, nil, "'", tt.vars...); got != tt.want {
+			t.Errorf("ExplainSQL(%q, %v) = %q, want %q", tt.sql, tt.vars, got, tt.want)
+		}
+	}
+}
+
+func BenchmarkExplainSQL(b *testing.B) {
+	for _, tt := range []struct {
+		name string
+		sql  string
+		re   *regexp.Regexp
+		vars []interface{}
+	}{
+		{"NoVars", "SELECT * FROM users WHERE deleted_at IS NULL ORDER BY id LIMIT 10", nil, nil},
+		{"ByID", "SELECT * FROM users WHERE id = ? AND deleted_at IS NULL LIMIT 1", nil, []interface{}{42}},
+		{"Update", "UPDATE users SET name = ?, email = ?, active = ? WHERE id = ?", nil, []interface{}{"O'Brien", "user@example.org", true, 42}},
+		{"Numeric", "SELECT * FROM users WHERE id = $1 AND deleted_at IS NULL LIMIT 1", regexp.MustCompile(`\$(\d+)`), []interface{}{42}},
+	} {
+		b.Run(tt.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				logger.ExplainSQL(tt.sql, tt.re, "'", tt.vars...)
+			}
+		})
+	}
+}
