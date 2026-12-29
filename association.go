@@ -619,8 +619,16 @@ func (association *Association) buildCondition() *DB {
 				joinStmt.AddClause(queryClause)
 			}
 			joinStmt.Build("WHERE")
-			if len(joinStmt.SQL.String()) > 0 {
-				tx.Clauses(clause.Expr{SQL: strings.Replace(joinStmt.SQL.String(), "WHERE ", "", 1), Vars: joinStmt.Vars})
+			if sql := joinStmt.SQL.String(); sql != "" {
+				// Let the outer statement number these variables after the JOIN conditions.
+				vars := joinStmt.Vars
+				for i, v := range vars {
+					var bindvar strings.Builder
+					joinStmt.Vars = vars[:i+1]
+					tx.BindVarTo(&bindvar, &joinStmt, v)
+					sql = strings.Replace(sql, bindvar.String(), "?", 1)
+				}
+				tx.Clauses(clause.Expr{SQL: strings.TrimPrefix(sql, "WHERE "), Vars: vars})
 			}
 		}
 
