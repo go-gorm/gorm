@@ -625,7 +625,7 @@ func (association *Association) buildCondition() *DB {
 				for i, v := range vars {
 					var bindvar strings.Builder
 					joinStmt.Vars = vars[:i+1]
-					tx.Dialector.BindVarTo(&bindvar, &joinStmt, v)
+					tx.BindVarTo(&bindvar, &joinStmt, v)
 					sql = strings.Replace(sql, bindvar.String(), "?", 1)
 				}
 				tx.Clauses(clause.Expr{SQL: strings.TrimPrefix(sql, "WHERE "), Vars: vars})
