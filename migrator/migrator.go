@@ -524,6 +524,10 @@ func (m Migrator) MigrateColumn(value interface{}, field *schema.Field, columnTy
 				!strings.HasPrefix(fullDataType, fmt.Sprintf("%s(%d)", realDataType, precision)) {
 				alterColumn = true
 			}
+		} else if declared, known := columnType.ColumnType(); known && strings.EqualFold(declared, realDataType) &&
+			strings.HasPrefix(fullDataType, realDataType+"(") {
+			// An unconstrained numeric column has no DecimalSize, but the model specifies a precision.
+			alterColumn = true
 		}
 	} else {
 		if precision, _, ok := columnType.DecimalSize(); ok && int64(field.Precision) != precision {

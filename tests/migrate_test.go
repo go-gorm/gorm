@@ -2133,7 +2133,7 @@ func decimalColumnsTest[T, T2 any](t *testing.T, expectedSql []string) {
 		}
 	}
 
-	if len(alterSQL) != 3 {
+	if len(alterSQL) != len(expectedSql) {
 		t.Fatalf("decimal changed error,expected: %+v,got: %+v.", expectedSql, alterSQL)
 	}
 	for i := range alterSQL {
@@ -2166,16 +2166,19 @@ func TestAutoMigrateDecimal(t *testing.T) {
 			RecID1 int64 `gorm:"column:recid1;type:numeric(9,0);not null" json:"recid1"`
 			RecID2 int64 `gorm:"column:recid2;type:numeric(8);not null" json:"recid2"`
 			RecID3 int64 `gorm:"column:recid3;type:numeric(8,1);not null" json:"recid3"`
+			RecID4 int64 `gorm:"column:recid4;type:numeric;not null" json:"recid4"`
 		}
 		type MigrateDecimalColumn2 struct {
 			RecID1 int64 `gorm:"column:recid1;type:numeric(8);not null" json:"recid1"`
 			RecID2 int64 `gorm:"column:recid2;type:numeric(9,1);not null" json:"recid2"`
 			RecID3 int64 `gorm:"column:recid3;type:numeric(9,2);not null" json:"recid3"`
+			RecID4 int64 `gorm:"column:recid4;type:numeric(7,2);not null" json:"recid4"`
 		}
 		expectedSql := []string{
 			`ALTER TABLE "migrate_decimal_columns" ALTER COLUMN "recid1" TYPE numeric(8) USING "recid1"::numeric(8)`,
 			`ALTER TABLE "migrate_decimal_columns" ALTER COLUMN "recid2" TYPE numeric(9,1) USING "recid2"::numeric(9,1)`,
 			`ALTER TABLE "migrate_decimal_columns" ALTER COLUMN "recid3" TYPE numeric(9,2) USING "recid3"::numeric(9,2)`,
+			`ALTER TABLE "migrate_decimal_columns" ALTER COLUMN "recid4" TYPE numeric(7,2) USING "recid4"::numeric(7,2)`,
 		}
 		decimalColumnsTest[MigrateDecimalColumn, MigrateDecimalColumn2](t, expectedSql)
 	} else if DB.Dialector.Name() == "mysql" {
