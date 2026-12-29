@@ -1,9 +1,13 @@
 package tests_test
 
 import (
+	"database/sql"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -25,6 +29,43 @@ type PersonAddress struct {
 	AddressID int
 	CreatedAt time.Time
 	DeletedAt gorm.DeletedAt
+}
+
+func TestJoinTableQueryClausePlaceholders(t *testing.T) {
+	type PersonAddress struct {
+		PersonID  int
+		AddressID int
+		DeletedAt gorm.DeletedAt `gorm:"zeroValue:1970-01-01 00:00:01"`
+	}
+
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: &sql.DB{}}), &gorm.Config{
+		DryRun:               true,
+		DisableAutomaticPing: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetupJoinTable(&Person{}, "Addresses", &PersonAddress{}); err != nil {
+		t.Fatal(err)
+	}
+
+	var stmt *gorm.Statement
+	if err := db.Callback().Query().After("gorm:query").Register("capture", func(tx *gorm.DB) {
+		stmt = tx.Statement
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var addresses []Address
+	if err := db.Model(&Person{ID: 42}).Association("Addresses").Find(&addresses, "name = ?", "home"); err != nil {
+		t.Fatal(err)
+	}
+
+	wantVars := []interface{}{42, sql.NullString{String: "1970-01-01 00:00:01", Valid: true}, "home"}
+	if !strings.Contains(stmt.SQL.String(), `"person_addresses"."person_id" = $1 WHERE "person_addresses"."deleted_at" = $2 AND name = $3`) ||
+		!reflect.DeepEqual(stmt.Vars, wantVars) {
+		t.Fatalf("unexpected SQL: %s, vars: %#v", stmt.SQL.String(), stmt.Vars)
+	}
 }
 
 func TestOverrideJoinTable(t *testing.T) {
