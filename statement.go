@@ -276,7 +276,26 @@ func (stmt *Statement) AddClause(v clause.Interface) {
 		name := v.Name()
 		c := stmt.Clauses[name]
 		c.Name = name
-		v.MergeClause(&c)
+		// Concrete calls let the compiler keep the temporary clause on the
+		// stack. Custom implementations can retain their argument.
+		switch value := v.(type) {
+		case clause.Where:
+			value.MergeClause(&c)
+		case clause.Select:
+			value.MergeClause(&c)
+		case clause.From:
+			value.MergeClause(&c)
+		case clause.Limit:
+			value.MergeClause(&c)
+		case clause.OrderBy:
+			value.MergeClause(&c)
+		case clause.GroupBy:
+			value.MergeClause(&c)
+		default:
+			custom := c
+			value.MergeClause(&custom)
+			c = custom
+		}
 		stmt.Clauses[name] = c
 	}
 }
