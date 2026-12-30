@@ -208,3 +208,21 @@ func TestFieldParseDialectTypeEmbedded(t *testing.T) {
 		t.Errorf("embedded field content should be varchar(16) on postgres, got %v", dataType)
 	}
 }
+
+func TestDialectTypeWhitespace(t *testing.T) {
+	type record struct {
+		Default  int16  `gorm:"type:smallint;postgres:type:   "`
+		Custom   string `gorm:"type:text; POSTGRES : Type : varchar(48) "`
+		Alias    string `gorm:"postgresql:type:  text[]  ;postgres:type: "`
+		Original string `gorm:"type:jsonb;mysql:type:json"`
+	}
+	s, err := ParseWithSpecialTableNameAndDialect(&record{}, &sync.Map{}, NamingStrategy{}, "", "postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]DataType{"Default": "smallint", "Custom": "varchar(48)", "Alias": "text[]", "Original": "jsonb"} {
+		if got := s.FieldsByName[name].DataType; got != want {
+			t.Errorf("%s: got %q, want %q", name, got, want)
+		}
+	}
+}

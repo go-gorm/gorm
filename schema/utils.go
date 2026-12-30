@@ -40,9 +40,8 @@ func ParseTagSetting(str string, sep string) map[string]string {
 			// dialector name when parsing the schema (see dialectTypeSetting).
 			// The plain setting above is kept for backward compatibility with
 			// three-segment tags like `index:type:fulltext`.
-			if len(values) >= 3 && strings.TrimSpace(strings.ToUpper(values[1])) == "TYPE" {
-				dialectVal := strings.Join(values[2:], ":")
-				settings[k+":TYPE"] = strings.ReplaceAll(dialectVal, `\"`, `"`)
+			if name, value, ok := strings.Cut(val, ":"); ok && k != "" && strings.EqualFold(strings.TrimSpace(name), "type") {
+				settings[k+":TYPE"] = strings.TrimSpace(value)
 			}
 		} else if k != "" {
 			settings[k] = k
@@ -82,9 +81,11 @@ func dialectTypeSetting(dialectName string, settings map[string]string) (string,
 		return "", false
 	}
 
-	names := append([]string{dialectName}, dialectTypeAliases[dialectName]...)
-	for _, name := range names {
-		if v, ok := settings[strings.ToUpper(name)+":TYPE"]; ok && v != "" {
+	if v := strings.TrimSpace(settings[strings.ToUpper(dialectName)+":TYPE"]); v != "" {
+		return v, true
+	}
+	for _, name := range dialectTypeAliases[dialectName] {
+		if v := strings.TrimSpace(settings[strings.ToUpper(name)+":TYPE"]); v != "" {
 			return v, true
 		}
 	}
