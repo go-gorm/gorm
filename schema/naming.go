@@ -143,7 +143,10 @@ func (ns NamingStrategy) toDBName(name string) string {
 		name = tmpName
 	}
 
-	if ns.NoLowerCase {
+	// LookUpField also receives already-quoted, qualified column names.
+	// Skip initialism replacement and rewriting when neither can change
+	// the input. Custom replacers above must still run.
+	if ns.NoLowerCase || isLowerASCII(name) {
 		return name
 	}
 
@@ -185,6 +188,15 @@ func (ns NamingStrategy) toDBName(name string) string {
 	}
 	ret := buf.String()
 	return ret
+}
+
+func isLowerASCII(name string) bool {
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; c >= 128 || ('A' <= c && c <= 'Z') {
+			return false
+		}
+	}
+	return true
 }
 
 func (ns NamingStrategy) toSchemaName(name string) string {
