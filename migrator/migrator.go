@@ -78,7 +78,9 @@ func (m Migrator) RunWithValue(value interface{}, fc func(*gorm.Statement) error
 // DataTypeOf return field's db data type
 func (m Migrator) DataTypeOf(field *schema.Field) string {
 	fieldValue := reflect.New(field.IndirectFieldType)
-	if dataTyper, ok := fieldValue.Interface().(GormDataTypeInterface); ok {
+	// Respect an explicit dialect override resolved by the schema. Preserve
+	// the existing type hook for fields without a matching override.
+	if dataTyper, ok := fieldValue.Interface().(GormDataTypeInterface); ok && !field.HasDialectType() {
 		if dataType := dataTyper.GormDBDataType(m.DB, field); dataType != "" {
 			return dataType
 		}

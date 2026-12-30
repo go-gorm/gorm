@@ -102,6 +102,16 @@ func (field *Field) BindName() string {
 	return strings.Join(field.BindNames, ".")
 }
 
+// HasDialectType reports whether an explicit type tag applies to the
+// dialect that parsed this field. Blank and unrelated overrides are ignored.
+func (field *Field) HasDialectType() bool {
+	if field.Schema == nil {
+		return false
+	}
+	_, ok := dialectTypeSetting(field.Schema.dialect, field.TagSettings)
+	return ok
+}
+
 // ParseField parses reflect.StructField to Field
 func (schema *Schema) ParseField(fieldStruct reflect.StructField) *Field {
 	var (

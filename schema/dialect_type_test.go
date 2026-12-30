@@ -221,8 +221,15 @@ func TestDialectTypeWhitespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]DataType{"Default": "smallint", "Custom": "varchar(48)", "Alias": "text[]", "Original": "jsonb"} {
-		if got := s.FieldsByName[name].DataType; got != want {
+		field := s.FieldsByName[name]
+		if got := field.DataType; got != want {
 			t.Errorf("%s: got %q, want %q", name, got, want)
 		}
+		if got := field.HasDialectType(); got != (name == "Custom" || name == "Alias") {
+			t.Errorf("%s: unexpected dialect override %t", name, got)
+		}
+	}
+	if (&Field{}).HasDialectType() {
+		t.Error("a field without a schema cannot have a dialect override")
 	}
 }
