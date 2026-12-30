@@ -296,23 +296,26 @@ func preload(tx *gorm.DB, rel *schema.Relationship, conds []interface{}, preload
 
 	fieldValues := make([]interface{}, len(relForeignFields))
 
-	// clean up old values before preloading
+	// A zero-capacity slice clears stale results without reserving storage
+	// for parents with no matches. Each populated parent gets its own slice.
+	var emptySlice interface{}
+	if rel.Type == schema.HasMany || rel.Type == schema.Many2Many {
+		emptySlice = reflect.MakeSlice(rel.Field.IndirectFieldType, 0, 0).Interface()
+	}
+	clearAssociation := func(parent reflect.Value) {
+		value := emptySlice
+		if value == nil {
+			value = reflect.New(rel.Field.FieldType).Interface()
+		}
+		_ = tx.AddError(rel.Field.Set(tx.Statement.Context, parent, value))
+	}
+
 	switch reflectValue.Kind() {
 	case reflect.Struct:
-		switch rel.Type {
-		case schema.HasMany, schema.Many2Many:
-			tx.AddError(rel.Field.Set(tx.Statement.Context, reflectValue, reflect.MakeSlice(rel.Field.IndirectFieldType, 0, 10).Interface()))
-		default:
-			tx.AddError(rel.Field.Set(tx.Statement.Context, reflectValue, reflect.New(rel.Field.FieldType).Interface()))
-		}
+		clearAssociation(reflectValue)
 	case reflect.Slice, reflect.Array:
 		for i := 0; i < reflectValue.Len(); i++ {
-			switch rel.Type {
-			case schema.HasMany, schema.Many2Many:
-				tx.AddError(rel.Field.Set(tx.Statement.Context, reflectValue.Index(i), reflect.MakeSlice(rel.Field.IndirectFieldType, 0, 10).Interface()))
-			default:
-				tx.AddError(rel.Field.Set(tx.Statement.Context, reflectValue.Index(i), reflect.New(rel.Field.FieldType).Interface()))
-			}
+			clearAssociation(reflectValue.Index(i))
 		}
 	}
 
@@ -338,6 +341,10 @@ func preload(tx *gorm.DB, rel *schema.Relationship, conds []interface{}, preload
 			case reflect.Struct:
 				tx.AddError(rel.Field.Set(tx.Statement.Context, data, elem.Interface()))
 			case reflect.Slice, reflect.Array:
+				// Keep the original capacity hint for populated associations.
+				if reflectFieldValue.Cap() == 0 {
+					reflectFieldValue = reflect.MakeSlice(reflectFieldValue.Type(), 0, 10)
+				}
 				if reflectFieldValue.Type().Elem().Kind() == reflect.Ptr {
 					tx.AddError(rel.Field.Set(tx.Statement.Context, data, reflect.Append(reflectFieldValue, elem).Interface()))
 				} else {
