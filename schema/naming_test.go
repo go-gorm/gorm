@@ -55,6 +55,43 @@ func TestToDBName(t *testing.T) {
 	}
 }
 
+func TestLowerASCIIColumnNames(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"line_item_id", "line_item_id"},
+		{"create2_at", "create2_at"},
+		{"\"line_items\".\"order_id\"", "\"line_items\".\"order_id\""},
+		{"lineItemID", "line_item_id"},
+		{"id_2X", "id_2_x"},
+	} {
+		ns := NamingStrategy{}
+		if got := ns.ColumnName("", tc.input); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
+	}
+	ns := NamingStrategy{NameReplacer: strings.NewReplacer("state", "CurrentState")}
+	if got := ns.ColumnName("", "state"); got != "current_state" {
+		t.Errorf("replacer: %q", got)
+	}
+	ns.NoLowerCase = true
+	if got := ns.ColumnName("", "state"); got != "CurrentState" {
+		t.Errorf("no lower case: %q", got)
+	}
+}
+
+func BenchmarkColumnName(b *testing.B) {
+	ns := NamingStrategy{}
+	for _, name := range []string{"order_id", "\"line_items\".\"order_id\"", "OrderID", "lastUpdatedAt"} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if ns.ColumnName("", name) == "" {
+					b.Fatal("empty column name")
+				}
+			}
+		})
+	}
+}
+
 func TestNamingStrategy(t *testing.T) {
 	ns := NamingStrategy{
 		TablePrefix:   "public.",
