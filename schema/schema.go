@@ -131,6 +131,21 @@ var callbackTypes = []callbackType{
 	callbackTypeAfterFind,
 }
 
+// A composite key keeps the table and dialect unambiguous even if either
+// contains a separator. Keep the original key for callers of Parse.
+type qualifiedSchemaKey struct {
+	model   reflect.Type
+	table   string
+	dialect string
+}
+
+func schemaKey(model reflect.Type, table, dialect string) interface{} {
+	if table == "" && dialect == "" {
+		return model
+	}
+	return qualifiedSchemaKey{model, table, dialect}
+}
+
 // Parse get data type from dialector
 func Parse(dest interface{}, cacheStore *sync.Map, namer Namer) (*Schema, error) {
 	return ParseWithSpecialTableNameAndDialect(dest, cacheStore, namer, "", "")
@@ -176,15 +191,9 @@ func ParseWithSpecialTableNameAndDialect(dest interface{}, cacheStore *sync.Map,
 		}
 	}
 
-	// Cache the Schema for performance,
-	// Use the modelType or modelType + schemaTable/dialectName (if any present) as cache key.
-	var schemaCacheKey interface{} = modelType
-	if specialTableName != "" || dialectName != "" {
-		schemaCacheKey = fmt.Sprintf("%p-%s-%s", modelType, specialTableName, dialectName)
-	}
-
-	// Load exist schema cache, return if exists
-	if v, ok := cacheStore.Load(schemaCacheKey); ok {
+	// Do not retain an interface key on the hot path. Only a miss needs a
+	// key that escapes to LoadOrStore and error cleanup.
+	if v, ok := cacheStore.Load(schemaKey(modelType, specialTableName, dialectName)); ok {
 		s := v.(*Schema)
 		// Wait for the initialization of other goroutines to complete
 		<-s.initialized
@@ -223,7 +232,7 @@ func ParseWithSpecialTableNameAndDialect(dest interface{}, cacheStore *sync.Map,
 	// When the schema initialization is completed, the channel will be closed
 	defer close(schema.initialized)
 
-	// Load exist schema cache, return if exists
+	schemaCacheKey := schemaKey(modelType, specialTableName, dialectName)
 	if v, ok := cacheStore.Load(schemaCacheKey); ok {
 		s := v.(*Schema)
 		// Wait for the initialization of other goroutines to complete
@@ -420,13 +429,7 @@ func getOrParse(dest interface{}, cacheStore *sync.Map, namer Namer, dialectName
 		}
 	}
 
-	var cacheKey interface{} = modelType
-	if dialectName != "" {
-		// keep consistent with the cache key built in ParseWithSpecialTableNameAndDialect
-		cacheKey = fmt.Sprintf("%p--%s", modelType, dialectName)
-	}
-
-	if v, ok := cacheStore.Load(cacheKey); ok {
+	if v, ok := cacheStore.Load(schemaKey(modelType, "", dialectName)); ok {
 		return v.(*Schema), nil
 	}
 
