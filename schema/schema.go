@@ -59,6 +59,7 @@ type Schema struct {
 	initialized               chan struct{}
 	namer                     Namer
 	cacheStore                *sync.Map
+	dialect                   string
 }
 
 func (schema *Schema) String() string {
@@ -130,13 +131,40 @@ var callbackTypes = []callbackType{
 	callbackTypeAfterFind,
 }
 
+// A composite key keeps the table and dialect unambiguous even if either
+// contains a separator. Keep the original key for callers of Parse.
+type qualifiedSchemaKey struct {
+	model   reflect.Type
+	table   string
+	dialect string
+}
+
+func schemaKey(model reflect.Type, table, dialect string) interface{} {
+	if table == "" && dialect == "" {
+		return model
+	}
+	return qualifiedSchemaKey{model, table, dialect}
+}
+
 // Parse get data type from dialector
 func Parse(dest interface{}, cacheStore *sync.Map, namer Namer) (*Schema, error) {
-	return ParseWithSpecialTableName(dest, cacheStore, namer, "")
+	return ParseWithSpecialTableNameAndDialect(dest, cacheStore, namer, "", "")
 }
 
 // ParseWithSpecialTableName get data type from dialector with extra schema table
 func ParseWithSpecialTableName(dest interface{}, cacheStore *sync.Map, namer Namer, specialTableName string) (*Schema, error) {
+	return ParseWithSpecialTableNameAndDialect(dest, cacheStore, namer, specialTableName, "")
+}
+
+// ParseWithSpecialTableNameAndDialect get data type from dialector with extra schema
+// table and the dialector name (the value of `gorm.Dialector.Name()`, e.g. `mysql`,
+// `postgres`), which is used to resolve database-specific type tags like
+// `gorm:"type:aaa;mysql:type:bbb"` — the field uses `bbb` on mysql and `aaa` elsewhere.
+// An empty dialectName disables database-specific type tag resolution.
+//
+//nolint:cyclop
+func ParseWithSpecialTableNameAndDialect(dest interface{}, cacheStore *sync.Map, namer Namer, specialTableName, dialectName string) (*Schema, error) {
+	dialectName = strings.ToLower(strings.TrimSpace(dialectName))
 	if dest == nil {
 		return nil, fmt.Errorf("%w: %+v", ErrUnsupportedDataType, dest)
 	}
@@ -163,15 +191,9 @@ func ParseWithSpecialTableName(dest interface{}, cacheStore *sync.Map, namer Nam
 		}
 	}
 
-	// Cache the Schema for performance,
-	// Use the modelType or modelType + schemaTable (if it present) as cache key.
-	var schemaCacheKey interface{} = modelType
-	if specialTableName != "" {
-		schemaCacheKey = fmt.Sprintf("%p-%s", modelType, specialTableName)
-	}
-
-	// Load exist schema cache, return if exists
-	if v, ok := cacheStore.Load(schemaCacheKey); ok {
+	// Do not retain an interface key on the hot path. Only a miss needs a
+	// key that escapes to LoadOrStore and error cleanup.
+	if v, ok := cacheStore.Load(schemaKey(modelType, specialTableName, dialectName)); ok {
 		s := v.(*Schema)
 		// Wait for the initialization of other goroutines to complete
 		<-s.initialized
@@ -204,12 +226,13 @@ func ParseWithSpecialTableName(dest interface{}, cacheStore *sync.Map, namer Nam
 		Relationships:    Relationships{Relations: map[string]*Relationship{}},
 		cacheStore:       cacheStore,
 		namer:            namer,
+		dialect:          dialectName,
 		initialized:      make(chan struct{}),
 	}
 	// When the schema initialization is completed, the channel will be closed
 	defer close(schema.initialized)
 
-	// Load exist schema cache, return if exists
+	schemaCacheKey := schemaKey(modelType, specialTableName, dialectName)
 	if v, ok := cacheStore.Load(schemaCacheKey); ok {
 		s := v.(*Schema)
 		// Wait for the initialization of other goroutines to complete
@@ -359,7 +382,7 @@ func ParseWithSpecialTableName(dest interface{}, cacheStore *sync.Map, namer Nam
 	defer func() {
 		if schema.err != nil {
 			logger.Default.Error(context.Background(), schema.err.Error())
-			cacheStore.Delete(modelType)
+			cacheStore.Delete(schemaCacheKey)
 		}
 	}()
 
@@ -390,7 +413,7 @@ func ParseWithSpecialTableName(dest interface{}, cacheStore *sync.Map, namer Nam
 	return schema, schema.err
 }
 
-func getOrParse(dest interface{}, cacheStore *sync.Map, namer Namer) (*Schema, error) {
+func getOrParse(dest interface{}, cacheStore *sync.Map, namer Namer, dialectName string) (*Schema, error) {
 	modelType := reflect.ValueOf(dest).Type()
 
 	if modelType.Kind() != reflect.Struct {
@@ -406,9 +429,9 @@ func getOrParse(dest interface{}, cacheStore *sync.Map, namer Namer) (*Schema, e
 		}
 	}
 
-	if v, ok := cacheStore.Load(modelType); ok {
+	if v, ok := cacheStore.Load(schemaKey(modelType, "", dialectName)); ok {
 		return v.(*Schema), nil
 	}
 
-	return Parse(dest, cacheStore, namer)
+	return ParseWithSpecialTableNameAndDialect(dest, cacheStore, namer, "", dialectName)
 }
