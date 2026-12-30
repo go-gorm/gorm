@@ -134,9 +134,33 @@ type Session struct {
 	CreateBatchSize int
 }
 
+// Copy the registry, retaining the caller's chosen plugins and clause builders.
+func cloneConfigMap[T any](m map[string]T) map[string]T {
+	if m == nil {
+		return nil
+	}
+	clone := make(map[string]T, len(m))
+	for k, v := range m {
+		clone[k] = v
+	}
+	return clone
+}
+
 // Open initialize db session based on dialector
 func Open(dialector Dialector, opts ...Option) (db *DB, err error) {
 	config := &Config{}
+
+	// Work on local options so Apply and AfterInitialize see the same
+	// per-connection config, without mutating a shared options slice.
+	opts = append([]Option(nil), opts...)
+	for i, opt := range opts {
+		if c, ok := opt.(*Config); ok && c != nil {
+			local := *c
+			local.Plugins = cloneConfigMap(c.Plugins)
+			local.ClauseBuilders = cloneConfigMap(c.ClauseBuilders)
+			opts[i] = &local
+		}
+	}
 
 	sort.Slice(opts, func(i, j int) bool {
 		_, isConfig := opts[i].(*Config)
