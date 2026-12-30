@@ -1,6 +1,7 @@
 package gorm_test
 
 import (
+	"reflect"
 	"testing"
 
 	"gorm.io/driver/sqlite"
@@ -18,31 +19,32 @@ func (p *openConfigPlugin) Initialize(*gorm.DB) error {
 	return nil
 }
 
+func openMemoryWithConfig(t *testing.T, cfg *gorm.Config) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := pool.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return db
+}
+
 func TestOpenReuseConfig(t *testing.T) {
 	cfg := &gorm.Config{}
-	open := func() *gorm.DB {
-		t.Helper()
-		db, err := gorm.Open(sqlite.Open(":memory:"), cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pool, err := db.DB()
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if err := pool.Close(); err != nil {
-				t.Error(err)
-			}
-		})
-		return db
-	}
-	first := open()
+	first := openMemoryWithConfig(t, cfg)
 	plugin := new(openConfigPlugin)
 	if err := first.Use(plugin); err != nil {
 		t.Fatal(err)
 	}
-	second := open()
+	second := openMemoryWithConfig(t, cfg)
 	if first.Config == second.Config || first.ConnPool == second.ConnPool {
 		t.Error("opening a second database changed the first connection")
 	}
@@ -55,7 +57,7 @@ func TestOpenReuseConfig(t *testing.T) {
 	if plugin.calls != 1 {
 		t.Errorf("first plugin initialized %d times", plugin.calls)
 	}
-	if cfg.Dialector != nil || cfg.ConnPool != nil || cfg.Plugins != nil || cfg.ClauseBuilders != nil {
+	if !reflect.DeepEqual(cfg, &gorm.Config{}) {
 		t.Error("opening a database modified its input config")
 	}
 }
