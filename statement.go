@@ -388,7 +388,13 @@ func (stmt *Statement) BuildCondition(query interface{}, args ...interface{}) []
 				}
 				switch reflectValue.Kind() {
 				case reflect.Slice, reflect.Array:
-					if _, ok := v[key].(driver.Valuer); ok {
+					if bytes, ok := v[key].([]byte); ok {
+						if bytes == nil {
+							conds = append(conds, clause.Eq{Column: column, Value: nil})
+						} else {
+							conds = append(conds, clause.Eq{Column: column, Value: bytes})
+						}
+					} else if _, ok := v[key].(driver.Valuer); ok {
 						conds = append(conds, clause.Eq{Column: column, Value: v[key]})
 					} else if _, ok := v[key].(Valuer); ok {
 						conds = append(conds, clause.Eq{Column: column, Value: v[key]})
