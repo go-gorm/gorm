@@ -307,20 +307,23 @@ func Scan(rows Rows, db *DB, mode ScanMode) {
 				}
 			}
 
+			elemIndex := 0
 			for initialized || rows.Next() {
 			BEGIN:
 				initialized = false
 
 				if update {
-					if int(db.RowsAffected) >= reflectValue.Len() {
-						return
+					if elemIndex >= reflectValue.Len() {
+						break
 					}
-					elem = reflectValue.Index(int(db.RowsAffected))
+					elem = reflectValue.Index(elemIndex)
+					elemIndex++
 					if onConflictDonothing {
 						for _, field := range fields {
-							if _, ok := field.ValueOf(db.Statement.Context, elem); !ok {
-								db.RowsAffected++
-								goto BEGIN
+							if field != nil {
+								if _, ok := field.ValueOf(db.Statement.Context, elem); !ok {
+									goto BEGIN
+								}
 							}
 						}
 					}

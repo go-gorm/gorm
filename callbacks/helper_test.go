@@ -6,6 +6,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 func TestLoadOrStoreVisitMap(t *testing.T) {
@@ -153,5 +154,138 @@ func TestConvertSliceOfMapToValuesForCreate(t *testing.T) {
 			}
 		})
 	}
+}
 
+func TestHasReturning(t *testing.T) {
+	type item struct {
+		ID        string `gorm:"primaryKey"`
+		Name      string
+		ServerTag string `gorm:"->;default:'from-db'"`
+		WriteOnly string `gorm:"->:false;<-:create"`
+		Ignored   string `gorm:"-"`
+	}
+
+	s, err := schema.Parse(&item{}, schemaCache, schema.NamingStrategy{})
+	if err != nil {
+		t.Fatalf("parse schema error: %v", err)
+	}
+
+	testCases := []struct {
+		name             string
+		supportReturning bool
+		schema           *schema.Schema
+		returning        *clause.Returning
+		wantOK           bool
+		wantMode         gorm.ScanMode
+	}{
+		{
+			name:             "unsupported dialector",
+			supportReturning: false,
+			schema:           s,
+			returning:        &clause.Returning{},
+			wantOK:           false,
+			wantMode:         0,
+		},
+		{
+			name:             "empty columns",
+			supportReturning: true,
+			schema:           s,
+			returning:        &clause.Returning{},
+			wantOK:           true,
+			wantMode:         0,
+		},
+		{
+			name:             "wildcard column",
+			supportReturning: true,
+			schema:           s,
+			returning:        &clause.Returning{Columns: []clause.Column{{Name: "*"}}},
+			wantOK:           true,
+			wantMode:         0,
+		},
+		{
+			name:             "table qualified wildcard column",
+			supportReturning: true,
+			schema:           s,
+			returning:        &clause.Returning{Columns: []clause.Column{{Table: s.Table, Name: "*"}}},
+			wantOK:           true,
+			wantMode:         0,
+		},
+		{
+			name:             "all readable columns",
+			supportReturning: true,
+			schema:           s,
+			returning: &clause.Returning{Columns: []clause.Column{
+				{Name: "id"},
+				{Name: "name"},
+				{Name: "server_tag"},
+			}},
+			wantOK:   true,
+			wantMode: 0,
+		},
+		{
+			name:             "partial columns",
+			supportReturning: true,
+			schema:           s,
+			returning:        &clause.Returning{Columns: []clause.Column{{Name: "id"}, {Name: "server_tag"}}},
+			wantOK:           true,
+			wantMode:         gorm.ScanUpdate,
+		},
+		{
+			name:             "duplicate columns do not satisfy all readable count",
+			supportReturning: true,
+			schema:           s,
+			returning: &clause.Returning{Columns: []clause.Column{
+				{Name: "id"},
+				{Name: "id"},
+				{Name: "name"},
+			}},
+			wantOK:   true,
+			wantMode: gorm.ScanUpdate,
+		},
+		{
+			name:             "aliased column does not match original field",
+			supportReturning: true,
+			schema:           s,
+			returning: &clause.Returning{Columns: []clause.Column{
+				{Name: "id"},
+				{Name: "name", Alias: "display_name"},
+				{Name: "server_tag"},
+			}},
+			wantOK:   true,
+			wantMode: gorm.ScanUpdate,
+		},
+		{
+			name:             "nil schema with explicit columns",
+			supportReturning: true,
+			schema:           nil,
+			returning:        &clause.Returning{Columns: []clause.Column{{Name: "id"}}},
+			wantOK:           true,
+			wantMode:         gorm.ScanUpdate,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := &gorm.DB{
+				Statement: &gorm.Statement{
+					Schema:  tc.schema,
+					Clauses: map[string]clause.Clause{},
+				},
+			}
+			if tc.schema != nil {
+				tx.Statement.Table = tc.schema.Table
+			}
+			if tc.returning != nil {
+				tx.Statement.Clauses["RETURNING"] = clause.Clause{
+					Name:       "RETURNING",
+					Expression: *tc.returning,
+				}
+			}
+
+			gotOK, gotMode := hasReturning(tx, tc.supportReturning)
+			if gotOK != tc.wantOK || gotMode != tc.wantMode {
+				t.Fatalf("hasReturning() = (%v, %v), want (%v, %v)", gotOK, gotMode, tc.wantOK, tc.wantMode)
+			}
+		})
+	}
 }

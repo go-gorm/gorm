@@ -6,6 +6,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/schema"
 )
 
 // ConvertMapToValuesForCreate convert map to values
@@ -93,11 +94,66 @@ func ConvertSliceOfMapToValuesForCreate(stmt *gorm.Statement, mapValues []map[st
 	return
 }
 
+func isCurrentTableColumn(col clause.Column, s *schema.Schema) bool {
+	return col.Table == "" || col.Table == clause.CurrentTable || (s != nil && col.Table == s.Table)
+}
+
+func countReadableFields(s *schema.Schema) int {
+	if s == nil {
+		return 0
+	}
+	count := 0
+	for _, dbName := range s.DBNames {
+		if field := s.FieldsByDBName[dbName]; field != nil && field.Readable {
+			count++
+		}
+	}
+	return count
+}
+
+func returnedFieldDBName(col clause.Column, s *schema.Schema) (string, bool) {
+	if col.Raw || !isCurrentTableColumn(col, s) {
+		return "", false
+	}
+	targetName := col.Name
+	if col.Alias != "" {
+		targetName = col.Alias
+	}
+	field := s.LookUpField(targetName)
+	if field == nil || !field.Readable || field.DBName == "" {
+		return "", false
+	}
+	if col.Alias != "" && field.DBName != col.Name {
+		return "", false
+	}
+	return field.DBName, true
+}
+
+func isFullRowReturning(returning clause.Returning, s *schema.Schema) bool {
+	if len(returning.Columns) == 0 {
+		return true
+	}
+	if len(returning.Columns) == 1 && returning.Columns[0].Name == "*" && isCurrentTableColumn(returning.Columns[0], s) {
+		return true
+	}
+	readableCount := countReadableFields(s)
+	if readableCount == 0 {
+		return false
+	}
+	matched := make(map[string]struct{}, readableCount)
+	for _, col := range returning.Columns {
+		if dbName, ok := returnedFieldDBName(col, s); ok {
+			matched[dbName] = struct{}{}
+		}
+	}
+	return len(matched) == readableCount
+}
+
 func hasReturning(tx *gorm.DB, supportReturning bool) (bool, gorm.ScanMode) {
 	if supportReturning {
 		if c, ok := tx.Statement.Clauses["RETURNING"]; ok {
 			returning, _ := c.Expression.(clause.Returning)
-			if len(returning.Columns) == 0 || (len(returning.Columns) == 1 && returning.Columns[0].Name == "*") {
+			if isFullRowReturning(returning, tx.Statement.Schema) {
 				return true, 0
 			}
 			return true, gorm.ScanUpdate
