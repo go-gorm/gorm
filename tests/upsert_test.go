@@ -182,6 +182,189 @@ func TestUpsertSliceWithReturning(t *testing.T) {
 	}
 }
 
+func TestUpsertSliceOnConflictDoNothingWithReturning(t *testing.T) {
+	if DB.Dialector.Name() != "sqlite" && DB.Dialector.Name() != "postgres" && DB.Dialector.Name() != "gaussdb" {
+		t.Skip("RETURNING is only supported on SQLite >= 3.35.0, PostgreSQL and GaussDB")
+	}
+
+	type ReturningItem struct {
+		ID        string `gorm:"primaryKey"`
+		Name      string
+		ServerTag string `gorm:"->;default:'from-db'"`
+	}
+
+	if err := DB.Migrator().DropTable(&ReturningItem{}); err != nil {
+		t.Fatalf("drop table failed: %v", err)
+	}
+	if err := DB.AutoMigrate(&ReturningItem{}); err != nil {
+		t.Fatalf("auto migrate failed: %v", err)
+	}
+	if err := DB.Create(&ReturningItem{ID: "existing", Name: "old"}).Error; err != nil {
+		t.Fatalf("seed failed: %v", err)
+	}
+
+	t.Run("wildcard returning", func(t *testing.T) {
+		batch := []ReturningItem{
+			{ID: "existing", Name: "conflict"},
+			{ID: "new-wildcard", Name: "inserted"},
+		}
+		res := DB.Clauses(
+			clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true},
+			clause.Returning{},
+		).Create(&batch)
+		if res.Error != nil {
+			t.Fatalf("unexpected error: %v", res.Error)
+		}
+		if res.RowsAffected != 1 {
+			t.Errorf("expected RowsAffected=1, got %d", res.RowsAffected)
+		}
+		if len(batch) != 1 {
+			t.Fatalf("expected 1 returned row, got %d: %+v", len(batch), batch)
+		}
+		if batch[0].ID != "new-wildcard" || batch[0].Name != "inserted" || batch[0].ServerTag != "from-db" {
+			t.Errorf("unexpected returned row: %+v", batch[0])
+		}
+	})
+
+	t.Run("explicit full-row returning", func(t *testing.T) {
+		batch := []ReturningItem{
+			{ID: "existing", Name: "conflict"},
+			{ID: "new-explicit", Name: "inserted"},
+		}
+		cols := []clause.Column{
+			{Name: "id"},
+			{Name: "name"},
+			{Name: "server_tag"},
+		}
+		res := DB.Clauses(
+			clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true},
+			clause.Returning{Columns: cols},
+		).Create(&batch)
+		if res.Error != nil {
+			t.Fatalf("unexpected error: %v", res.Error)
+		}
+		if res.RowsAffected != 1 {
+			t.Errorf("expected RowsAffected=1, got %d", res.RowsAffected)
+		}
+		if len(batch) != 1 {
+			t.Fatalf("expected 1 returned row, got %d: %+v", len(batch), batch)
+		}
+		if batch[0].ID != "new-explicit" || batch[0].Name != "inserted" || batch[0].ServerTag != "from-db" {
+			t.Errorf("unexpected returned row: %+v", batch[0])
+		}
+	})
+
+	t.Run("explicit partial returning", func(t *testing.T) {
+		batch := []ReturningItem{
+			{ID: "existing", Name: "conflict"},
+			{ID: "new-partial", Name: "inserted"},
+		}
+		cols := []clause.Column{
+			{Name: "id"},
+			{Name: "server_tag"},
+		}
+		res := DB.Clauses(
+			clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true},
+			clause.Returning{Columns: cols},
+		).Create(&batch)
+		if res.Error != nil {
+			t.Fatalf("unexpected error: %v", res.Error)
+		}
+		if res.RowsAffected != 1 {
+			t.Errorf("expected RowsAffected=1, got %d", res.RowsAffected)
+		}
+		if len(batch) != 1 {
+			t.Fatalf("expected 1 returned row, got %d: %+v", len(batch), batch)
+		}
+		if batch[0].ID != "new-partial" || batch[0].ServerTag != "from-db" {
+			t.Errorf("unexpected returned row: %+v", batch[0])
+		}
+	})
+
+	t.Run("implicit default returning with auto-increment pk", func(t *testing.T) {
+		type AutoItem struct {
+			ID   uint `gorm:"primaryKey"`
+			Name string
+		}
+		if err := DB.Migrator().DropTable(&AutoItem{}); err != nil {
+			t.Fatalf("drop table failed: %v", err)
+		}
+		if err := DB.AutoMigrate(&AutoItem{}); err != nil {
+			t.Fatalf("auto migrate failed: %v", err)
+		}
+		seed := AutoItem{Name: "existing"}
+		if err := DB.Create(&seed).Error; err != nil {
+			t.Fatalf("seed failed: %v", err)
+		}
+
+		batch := []AutoItem{
+			{ID: seed.ID, Name: "conflict"},
+			{Name: "inserted"},
+		}
+		res := DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&batch)
+		if res.Error != nil {
+			t.Fatalf("unexpected error: %v", res.Error)
+		}
+		if res.RowsAffected != 1 {
+			t.Errorf("expected RowsAffected=1, got %d", res.RowsAffected)
+		}
+		if len(batch) != 2 || batch[1].ID == 0 || batch[1].Name != "inserted" {
+			t.Errorf("unexpected batch: %+v", batch)
+		}
+	})
+}
+
+func TestUpsertSliceExplicitFullRowReturningDoUpdates(t *testing.T) {
+	if DB.Dialector.Name() != "sqlite" && DB.Dialector.Name() != "postgres" && DB.Dialector.Name() != "gaussdb" {
+		t.Skip("RETURNING is only supported on SQLite >= 3.35.0, PostgreSQL and GaussDB")
+	}
+
+	type ReturningItem struct {
+		ID        string `gorm:"primaryKey"`
+		Name      string
+		ServerTag string `gorm:"->;default:'from-db'"`
+	}
+
+	if err := DB.Migrator().DropTable(&ReturningItem{}); err != nil {
+		t.Fatalf("drop table failed: %v", err)
+	}
+	if err := DB.AutoMigrate(&ReturningItem{}); err != nil {
+		t.Fatalf("auto migrate failed: %v", err)
+	}
+	if err := DB.Create(&ReturningItem{ID: "existing", Name: "old"}).Error; err != nil {
+		t.Fatalf("seed failed: %v", err)
+	}
+
+	batch := []ReturningItem{
+		{ID: "existing", Name: "updated"},
+		{ID: "new-item", Name: "inserted"},
+	}
+	cols := []clause.Column{
+		{Name: "id"},
+		{Name: "name"},
+		{Name: "server_tag"},
+	}
+	res := DB.Clauses(
+		clause.OnConflict{
+			Columns:   []clause.Column{{Name: "id"}},
+			UpdateAll: true,
+		},
+		clause.Returning{Columns: cols},
+	).Create(&batch)
+	if res.Error != nil {
+		t.Fatalf("unexpected error: %v", res.Error)
+	}
+	if res.RowsAffected != 2 {
+		t.Errorf("expected RowsAffected=2, got %d", res.RowsAffected)
+	}
+	if len(batch) != 2 {
+		t.Fatalf("expected 2 returned rows, got %d: %+v", len(batch), batch)
+	}
+	if batch[0].Name != "updated" || batch[0].ServerTag != "from-db" || batch[1].Name != "inserted" || batch[1].ServerTag != "from-db" {
+		t.Errorf("unexpected returned rows: %+v", batch)
+	}
+}
+
 func TestUpsertWithSave(t *testing.T) {
 	langs := []Language{
 		{Code: "upsert-save-1", Name: "Upsert-save-1"},

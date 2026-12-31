@@ -42,25 +42,22 @@ func Create(config *Config) func(db *gorm.DB) {
 			return
 		}
 
-		if db.Statement.Schema != nil {
-			if !db.Statement.Unscoped {
-				for _, c := range db.Statement.Schema.CreateClauses {
-					db.Statement.AddClause(c)
+		if db.Statement.Schema != nil && !db.Statement.Unscoped {
+			for _, c := range db.Statement.Schema.CreateClauses {
+				db.Statement.AddClause(c)
+			}
+		}
+
+		_, explicitReturning := db.Statement.Clauses["RETURNING"]
+		if db.Statement.Schema != nil && supportReturning && len(db.Statement.Schema.FieldsWithDefaultDBValue) > 0 && !explicitReturning {
+			fromColumns := make([]clause.Column, 0, len(db.Statement.Schema.FieldsWithDefaultDBValue))
+			for _, field := range db.Statement.Schema.FieldsWithDefaultDBValue {
+				if field.Readable {
+					fromColumns = append(fromColumns, clause.Column{Name: field.DBName})
 				}
 			}
-
-			if supportReturning && len(db.Statement.Schema.FieldsWithDefaultDBValue) > 0 {
-				if _, ok := db.Statement.Clauses["RETURNING"]; !ok {
-					fromColumns := make([]clause.Column, 0, len(db.Statement.Schema.FieldsWithDefaultDBValue))
-					for _, field := range db.Statement.Schema.FieldsWithDefaultDBValue {
-						if field.Readable {
-							fromColumns = append(fromColumns, clause.Column{Name: field.DBName})
-						}
-					}
-					if len(fromColumns) > 0 {
-						db.Statement.AddClause(clause.Returning{Columns: fromColumns})
-					}
-				}
+			if len(fromColumns) > 0 {
+				db.Statement.AddClause(clause.Returning{Columns: fromColumns})
 			}
 		}
 
@@ -79,14 +76,7 @@ func Create(config *Config) func(db *gorm.DB) {
 
 		ok, mode := hasReturning(db, supportReturning)
 		if ok {
-			if c, ok := db.Statement.Clauses["ON CONFLICT"]; ok {
-				onConflict, _ := c.Expression.(clause.OnConflict)
-				if onConflict.DoNothing {
-					mode |= gorm.ScanOnConflictDoNothing
-				} else if len(onConflict.DoUpdates) > 0 || onConflict.UpdateAll {
-					mode |= gorm.ScanUpdate
-				}
-			}
+			mode = resolveCreateScanMode(db, mode, explicitReturning)
 
 			rows, err := db.Statement.ConnPool.QueryContext(
 				db.Statement.Context, db.Statement.SQL.String(), db.Statement.Vars...,
@@ -239,6 +229,25 @@ func AfterCreate(db *gorm.DB) {
 			return called
 		})
 	}
+}
+
+func resolveCreateScanMode(db *gorm.DB, mode gorm.ScanMode, explicitReturning bool) gorm.ScanMode {
+	if !explicitReturning {
+		mode |= gorm.ScanUpdate
+	}
+	if c, ok := db.Statement.Clauses["ON CONFLICT"]; ok {
+		onConflict, _ := c.Expression.(clause.OnConflict)
+		if onConflict.DoNothing {
+			if explicitReturning {
+				return gorm.ScanOnConflictDoNothing
+			}
+			return mode | gorm.ScanOnConflictDoNothing
+		}
+		if len(onConflict.DoUpdates) > 0 || onConflict.UpdateAll {
+			return mode | gorm.ScanUpdate
+		}
+	}
+	return mode
 }
 
 // ConvertToCreateValues convert to create values
