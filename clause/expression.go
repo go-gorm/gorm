@@ -276,16 +276,16 @@ func (neq Neq) Build(builder Builder) {
 	case []string, []int, []int32, []int64, []uint, []uint32, []uint64, []interface{}:
 		rv := reflect.ValueOf(neq.Value)
 		if rv.Len() == 0 {
-			builder.WriteString(" IS NOT NULL")
+			_, _ = builder.WriteString(" IS NOT NULL")
 		} else {
-			builder.WriteString(" NOT IN (")
+			_, _ = builder.WriteString(" NOT IN (")
 			for i := 0; i < rv.Len(); i++ {
 				if i > 0 {
-					builder.WriteByte(',')
+					_ = builder.WriteByte(',')
 				}
 				builder.AddVar(builder, rv.Index(i).Interface())
 			}
-			builder.WriteByte(')')
+			_ = builder.WriteByte(')')
 		}
 	default:
 		if eqNil(neq.Value) {
