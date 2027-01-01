@@ -103,6 +103,14 @@ func TestConvertSliceOfMapToValuesForCreate(t *testing.T) {
 		expect clause.Values
 	}{
 		{
+			name:  "missing and repeated columns after an empty row",
+			input: []map[string]interface{}{nil, {"name": "Alice"}, {"age": 18, "name": "Bob"}},
+			expect: clause.Values{
+				Columns: []clause.Column{{Name: "age"}, {Name: "name"}},
+				Values:  [][]interface{}{{nil, nil}, {nil, "Alice"}, {18, "Bob"}},
+			},
+		},
+		{
 			name: "Test convert slice of string value",
 			input: []map[string]interface{}{
 				{"name": "my name"},
@@ -154,4 +162,17 @@ func TestConvertSliceOfMapToValuesForCreate(t *testing.T) {
 		})
 	}
 
+}
+
+func BenchmarkConvertSliceOfMapToValuesForCreate(b *testing.B) {
+	rows := make([]map[string]interface{}, 1000)
+	for i := range rows {
+		rows[i] = map[string]interface{}{"name": "Alice", "age": i, "city": "Madrid", "active": true}
+	}
+	stmt := &gorm.Statement{}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		ConvertSliceOfMapToValuesForCreate(stmt, rows)
+	}
 }
