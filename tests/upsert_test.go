@@ -311,13 +311,18 @@ func TestFindOrCreate(t *testing.T) {
 		t.Errorf("user should be created with inline search value")
 	}
 
-	DB.Where(&User{Name: "find or create 3"}).Attrs("age", 44).FirstOrCreate(&user4)
+	db := dbWithAdvancingClock()
+	if err := db.Where(&User{Name: "find or create 3"}).Attrs("age", 44).FirstOrCreate(&user4).Error; err != nil {
+		t.Fatal(err)
+	}
 	if user4.Name != "find or create 3" || user4.ID == 0 || user4.Age != 44 {
 		t.Errorf("user should be created with search value and attrs")
 	}
 
 	updatedAt1 := user4.UpdatedAt
-	DB.Where(&User{Name: "find or create 3"}).Assign("age", 55).FirstOrCreate(&user4)
+	if err := db.Where(&User{Name: "find or create 3"}).Assign("age", 55).FirstOrCreate(&user4).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	if user4.Age != 55 {
 		t.Errorf("Failed to set change to 55, got %v", user4.Age)
@@ -327,7 +332,10 @@ func TestFindOrCreate(t *testing.T) {
 		t.Errorf("UpdateAt should be changed when update values with assign")
 	}
 
-	DB.Where(&User{Name: "find or create 4"}).Assign(User{Age: 44}).FirstOrCreate(&user4)
+	user4 = User{}
+	if err := DB.Where(&User{Name: "find or create 4"}).Assign(User{Age: 44}).FirstOrCreate(&user4).Error; err != nil {
+		t.Fatal(err)
+	}
 	if user4.Name != "find or create 4" || user4.ID == 0 || user4.Age != 44 {
 		t.Errorf("user should be created with search value and assigned attrs")
 	}
