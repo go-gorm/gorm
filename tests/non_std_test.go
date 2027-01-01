@@ -21,11 +21,16 @@ func TestNonStdPrimaryKeyAndDefaultValues(t *testing.T) {
 		t.Fatalf("no error should happen when migrate but got %v", err)
 	}
 
+	db := dbWithAdvancingClock()
 	animal := Animal{Name: "Ferdinand"}
-	DB.Save(&animal)
+	if err := db.Save(&animal).Error; err != nil {
+		t.Fatal(err)
+	}
 	updatedAt1 := animal.UpdatedAt
 
-	DB.Save(&animal).Update("name", "Francis")
+	if err := db.Save(&animal).Update("name", "Francis").Error; err != nil {
+		t.Fatal(err)
+	}
 	if updatedAt1.Format(time.RFC3339Nano) == animal.UpdatedAt.Format(time.RFC3339Nano) {
 		t.Errorf("UpdatedAt should be updated")
 	}
@@ -36,9 +41,20 @@ func TestNonStdPrimaryKeyAndDefaultValues(t *testing.T) {
 		t.Error("RowsAffected should be correct when do batch update")
 	}
 
-	animal = Animal{From: "somewhere"}              // No name fields, should be filled with the default value (galeone)
-	DB.Save(&animal).Update("From", "a nice place") // The name field should be untouched
-	DB.First(&animal, animal.Counter)
+	animal = Animal{From: "somewhere"} // The name field should keep its default value.
+	if err := DB.Save(&animal).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Start a new statement so the insert's RETURNING clause does not carry over to the update.
+	if err := DB.Model(&animal).Update("From", "a nice place").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := DB.First(&animal, animal.Counter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if animal.From != "a nice place" {
+		t.Errorf("From should be updated, got %q", animal.From)
+	}
 	if animal.Name != "galeone" {
 		t.Errorf("Name fields shouldn't be changed if untouched, but got %v", animal.Name)
 	}
