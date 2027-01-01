@@ -476,3 +476,34 @@ func TestJoinsPreload_Issue7013_NoEntries(t *testing.T) {
 
 	AssertEqual(t, len(entries), 0)
 }
+
+func TestJoinsRecursivePointers(t *testing.T) {
+	boss := User{Name: "joins-boss", Age: 50}
+	manager := User{Name: "joins-manager", Age: 40, Manager: &boss}
+	employee := User{Name: "joins-employee", Manager: &manager}
+	if err := DB.Create(&employee).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// The same Manager field appears at two different depths. Both the
+	// relation and its parent can be absent on subsequent rows.
+	var users []User
+	err := DB.Joins("Manager.Manager").Where("users.id IN ?", []uint{employee.ID, manager.ID, boss.ID}).
+		Order("users.id DESC").Find(&users).Error
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(users) != 3 {
+		t.Fatalf("got %d users, want 3", len(users))
+	}
+	if m := users[0].Manager; m == nil || m.Name != manager.Name || m.Age != manager.Age ||
+		m.Manager == nil || m.Manager.Name != boss.Name || m.Manager.Age != boss.Age {
+		t.Fatalf("unexpected manager chain for employee: %+v", m)
+	}
+	if m := users[1].Manager; m == nil || m.Name != boss.Name || m.Manager != nil {
+		t.Fatalf("unexpected manager chain for manager: %+v", m)
+	}
+	if users[2].Manager != nil {
+		t.Errorf("boss should have no manager, got %+v", users[2].Manager)
+	}
+}

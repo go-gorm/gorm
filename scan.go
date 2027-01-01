@@ -66,7 +66,7 @@ func (db *DB) scanIntoStruct(rows Rows, reflectValue reflect.Value, values []int
 
 	db.RowsAffected++
 	db.AddError(rows.Scan(values...))
-	joinedNestedSchemaMap := make(map[string]interface{})
+	initializedJoins := make(map[interface{}]struct{})
 	for idx, field := range fields {
 		if field == nil {
 			continue
@@ -81,21 +81,20 @@ func (db *DB) scanIntoStruct(rows Rows, reflectValue reflect.Value, values []int
 			nestedJoinSchemas := joinFields[idx][:len(joinFields[idx])-1]
 			// current reflect value
 			currentReflectValue := reflectValue
-			fullRels := make([]string, 0, len(nestedJoinSchemas))
 			for _, joinSchema := range nestedJoinSchemas {
-				fullRels = append(fullRels, joinSchema.Name)
 				relValue = joinSchema.ReflectValueOf(db.Statement.Context, currentReflectValue)
 				if relValue.Kind() == reflect.Ptr {
-					fullRelsName := utils.JoinNestedRelationNames(fullRels)
-					// same nested structure
-					if _, ok := joinedNestedSchemaMap[fullRelsName]; !ok {
+					// The address of the pointer field identifies this relation in
+					// the current row, even when the same field occurs at different depths.
+					key := relValue.Addr().Interface()
+					if _, ok := initializedJoins[key]; !ok {
 						if value := reflect.ValueOf(values[idx]).Elem(); value.Kind() == reflect.Ptr && value.IsNil() {
 							isNilPtrValue = true
 							break
 						}
 
 						relValue.Set(reflect.New(relValue.Type().Elem()))
-						joinedNestedSchemaMap[fullRelsName] = nil
+						initializedJoins[key] = struct{}{}
 					}
 				}
 				currentReflectValue = relValue
