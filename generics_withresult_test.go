@@ -61,89 +61,84 @@ type m2mLanguage struct {
 	Name string
 }
 
-func TestGenericsMany2ManyPreservesOwnerWhere(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:m2m_owner_where?mode=memory&cache=shared"), &gorm.Config{})
+func mustNoErr(t *testing.T, err error, msg string) {
+	t.Helper()
 	if err != nil {
-		t.Fatalf("open db failed: %v", err)
+		t.Fatalf("%s: %v", msg, err)
 	}
-	if err := db.AutoMigrate(&m2mOwner{}, &m2mLanguage{}); err != nil {
-		t.Fatalf("migrate failed: %v", err)
+}
+
+func setupM2MOwnerDB(t *testing.T, dsn string) (*gorm.DB, [3]m2mOwner, [3]m2mLanguage) {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	mustNoErr(t, err, "open db failed")
+	mustNoErr(t, db.AutoMigrate(&m2mOwner{}, &m2mLanguage{}), "migrate failed")
+
+	langs := [3]m2mLanguage{{Name: "Go"}, {Name: "Rust"}, {Name: "Zig"}}
+	for i := range langs {
+		mustNoErr(t, db.Create(&langs[i]).Error, "create language failed")
 	}
 
+	owners := [3]m2mOwner{
+		{Name: "alice", Languages: []m2mLanguage{langs[0]}},
+		{Name: "bob", Languages: []m2mLanguage{langs[1]}},
+		{Name: "carol", Languages: []m2mLanguage{langs[2]}},
+	}
+	for i := range owners {
+		mustNoErr(t, db.Create(&owners[i]).Error, "create owner failed")
+	}
+	return db, owners, langs
+}
+
+func assertLangNames(t *testing.T, db *gorm.DB, langs [3]m2mLanguage, want [3]string) {
+	t.Helper()
+	for i, l := range langs {
+		var got m2mLanguage
+		mustNoErr(t, db.First(&got, l.ID).Error, "query language failed")
+		if got.Name != want[i] {
+			t.Fatalf("language[%d]: expected %q, got %q", i, want[i], got.Name)
+		}
+	}
+}
+
+func assertM2MCounts(t *testing.T, db *gorm.DB, owners [3]m2mOwner, want [3]int64) {
+	t.Helper()
+	for i := range owners {
+		if got := db.Model(&owners[i]).Association("Languages").Count(); got != want[i] {
+			t.Fatalf("owner[%d]: expected %d languages, got %d", i, want[i], got)
+		}
+	}
+}
+
+func TestGenericsMany2ManyPreservesOwnerWhere(t *testing.T) {
 	ctx := context.Background()
-	goLang := m2mLanguage{Name: "Go"}
-	rustLang := m2mLanguage{Name: "Rust"}
-	zigLang := m2mLanguage{Name: "Zig"}
-	for _, l := range []*m2mLanguage{&goLang, &rustLang, &zigLang} {
-		if err := db.Create(l).Error; err != nil {
-			t.Fatalf("create language failed: %v", err)
-		}
-	}
+	db, owners, langs := setupM2MOwnerDB(t, "file:m2m_owner_where?mode=memory&cache=shared")
 
-	u1 := m2mOwner{Name: "alice", Languages: []m2mLanguage{goLang}}
-	u2 := m2mOwner{Name: "bob", Languages: []m2mLanguage{rustLang}}
-	u3 := m2mOwner{Name: "carol", Languages: []m2mLanguage{zigLang}}
-	for _, u := range []*m2mOwner{&u1, &u2, &u3} {
-		if err := db.Create(u).Error; err != nil {
-			t.Fatalf("create owner failed: %v", err)
-		}
-	}
-
-	// 1. OpUpdate scoped to u1 must only update u1's related languages, not u2 or u3.
-	if _, err := gorm.G[m2mOwner](db).Where("id = ?", u1.ID).
+	// 1. OpUpdate scoped to owners[0] must only update owners[0]'s related languages.
+	_, err := gorm.G[m2mOwner](db).Where("id = ?", owners[0].ID).
 		Set(clause.Association{
 			Association: "Languages",
 			Type:        clause.OpUpdate,
 			Set:         clause.Assignments(map[string]any{"name": "Golang"}),
-		}).Update(ctx); err != nil {
-		t.Fatalf("m2m OpUpdate failed: %v", err)
-	}
+		}).Update(ctx)
+	mustNoErr(t, err, "m2m OpUpdate failed")
+	assertLangNames(t, db, langs, [3]string{"Golang", "Rust", "Zig"})
 
-	var gotGo, gotRust, gotZig m2mLanguage
-	db.First(&gotGo, goLang.ID)
-	db.First(&gotRust, rustLang.ID)
-	db.First(&gotZig, zigLang.ID)
-	if gotGo.Name != "Golang" {
-		t.Fatalf("expected u1 language to be updated to Golang, got %q", gotGo.Name)
-	}
-	if gotRust.Name != "Rust" {
-		t.Fatalf("expected u2 language to remain Rust, got %q", gotRust.Name)
-	}
-	if gotZig.Name != "Zig" {
-		t.Fatalf("expected u3 language to remain Zig, got %q", gotZig.Name)
-	}
-
-	// 2. OpUnlink scoped to u1 must only unlink u1, leaving u2 and u3 intact.
-	if _, err := gorm.G[m2mOwner](db).Where("id = ?", u1.ID).
+	// 2. OpUnlink scoped to owners[0] must leave owners[1] and owners[2] intact.
+	_, err = gorm.G[m2mOwner](db).Where("id = ?", owners[0].ID).
 		Set(clause.Association{
 			Association: "Languages",
 			Type:        clause.OpUnlink,
-		}).Update(ctx); err != nil {
-		t.Fatalf("m2m OpUnlink failed: %v", err)
-	}
+		}).Update(ctx)
+	mustNoErr(t, err, "m2m OpUnlink failed")
+	assertM2MCounts(t, db, owners, [3]int64{0, 1, 1})
 
-	if got := db.Model(&u1).Association("Languages").Count(); got != 0 {
-		t.Fatalf("expected u1 to have 0 languages after unlink, got %d", got)
-	}
-	if got := db.Model(&u2).Association("Languages").Count(); got != 1 {
-		t.Fatalf("expected u2 to keep 1 language after u1 unlink, got %d", got)
-	}
-	if got := db.Model(&u3).Association("Languages").Count(); got != 1 {
-		t.Fatalf("expected u3 to keep 1 language after u1 unlink, got %d", got)
-	}
-
-	// 3. Where(...).Or(...) on owners must preserve boolean precedence with the join correlation.
-	if _, err := gorm.G[m2mOwner](db).Where("id = ?", u1.ID).Or("id = ?", u2.ID).
+	// 3. Where(...).Or(...) must preserve boolean precedence with join correlation.
+	_, err = gorm.G[m2mOwner](db).Where("id = ?", owners[0].ID).Or("id = ?", owners[1].ID).
 		Set(clause.Association{
 			Association: "Languages",
 			Type:        clause.OpUnlink,
-		}).Update(ctx); err != nil {
-		t.Fatalf("m2m OpUnlink with Or failed: %v", err)
-	}
-	if got := db.Model(&u2).Association("Languages").Count(); got != 0 {
-		t.Fatalf("expected u2 to have 0 languages after Where/Or unlink, got %d", got)
-	}
-	if got := db.Model(&u3).Association("Languages").Count(); got != 1 {
-		t.Fatalf("expected u3 to keep 1 language after Where/Or unlink of u1/u2, got %d", got)
-	}
+		}).Update(ctx)
+	mustNoErr(t, err, "m2m OpUnlink with Or failed")
+	assertM2MCounts(t, db, owners, [3]int64{0, 0, 1})
 }
