@@ -11,6 +11,34 @@ import (
 	"gorm.io/gorm/utils"
 )
 
+type queryAddedJoinsKey struct {
+	stmt *gorm.Statement
+}
+
+func recordAddedFromJoins(stmt *gorm.Statement, addedJoins int) {
+	if addedJoins > 0 {
+		stmt.Settings.Store(queryAddedJoinsKey{stmt: stmt}, addedJoins)
+	} else {
+		stmt.Settings.Delete(queryAddedJoinsKey{stmt: stmt})
+	}
+}
+
+func trimAddedFromJoins(stmt *gorm.Statement) {
+	addedJoins, ok := stmt.Settings.LoadAndDelete(queryAddedJoinsKey{stmt: stmt})
+	if !ok {
+		return
+	}
+	trimLen, ok := addedJoins.(int)
+	if !ok || trimLen <= 0 {
+		return
+	}
+	if v, ok := stmt.Clauses["FROM"].Expression.(clause.From); ok {
+		fromClause := stmt.Clauses["FROM"]
+		fromClause.Expression = clause.From{Tables: v.Tables, Joins: utils.RTrimSlice(v.Joins, trimLen)} // keep the original From Joins
+		stmt.Clauses["FROM"] = fromClause
+	}
+}
+
 func Query(db *gorm.DB) {
 	if db.Error == nil {
 		BuildQuerySQL(db)
@@ -113,6 +141,9 @@ func BuildQuerySQL(db *gorm.DB) {
 					clauseSelect.Columns[idx] = clause.Column{Table: db.Statement.Table, Name: dbName}
 				}
 			}
+
+			origJoinsLen := len(fromClause.Joins)
+			fromClause.Joins = fromClause.Joins[:origJoinsLen:origJoinsLen]
 
 			specifiedRelationsName := map[string]string{clause.CurrentTable: clause.CurrentTable}
 			for _, join := range db.Statement.Joins {
@@ -263,6 +294,8 @@ func BuildQuerySQL(db *gorm.DB) {
 				}
 			}
 
+			recordAddedFromJoins(db.Statement, len(fromClause.Joins)-origJoinsLen)
+
 			db.Statement.AddClause(fromClause)
 		} else {
 			db.Statement.AddClauseIfNotExists(clause.From{})
@@ -297,11 +330,7 @@ func Preload(db *gorm.DB) {
 
 func AfterQuery(db *gorm.DB) {
 	// clear the joins after query because preload need it
-	if v, ok := db.Statement.Clauses["FROM"].Expression.(clause.From); ok {
-		fromClause := db.Statement.Clauses["FROM"]
-		fromClause.Expression = clause.From{Tables: v.Tables, Joins: utils.RTrimSlice(v.Joins, len(db.Statement.Joins))} // keep the original From Joins
-		db.Statement.Clauses["FROM"] = fromClause
-	}
+	trimAddedFromJoins(db.Statement)
 	if db.Error == nil && db.Statement.Schema != nil && !db.Statement.SkipHooks && db.Statement.Schema.AfterFind && db.RowsAffected > 0 {
 		callMethod(db, func(value interface{}, tx *gorm.DB) bool {
 			if i, ok := value.(AfterFindInterface); ok {
