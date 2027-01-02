@@ -41,8 +41,6 @@ func ConvertMapToValuesForCreate(stmt *gorm.Statement, mapValue map[string]inter
 
 // ConvertSliceOfMapToValuesForCreate convert slice of map to values
 func ConvertSliceOfMapToValuesForCreate(stmt *gorm.Statement, mapValues []map[string]interface{}) (values clause.Values) {
-	columns := make([]string, 0, len(mapValues))
-
 	// when the length of mapValues is zero,return directly here
 	// no need to call stmt.SelectAndOmitColumns method
 	if len(mapValues) == 0 {
@@ -51,7 +49,8 @@ func ConvertSliceOfMapToValuesForCreate(stmt *gorm.Statement, mapValues []map[st
 	}
 
 	var (
-		result                    = make(map[string][]interface{}, len(mapValues))
+		columns                   = make([]string, 0, len(mapValues[0]))
+		result                    = make(map[string][]interface{}, len(mapValues[0]))
 		selectColumns, restricted = stmt.SelectAndOmitColumns(true, false)
 	)
 
@@ -63,16 +62,18 @@ func ConvertSliceOfMapToValuesForCreate(stmt *gorm.Statement, mapValues []map[st
 				}
 			}
 
-			if _, ok := result[k]; !ok {
+			column, ok := result[k]
+			if !ok {
 				if v, ok := selectColumns[k]; (ok && v) || (!ok && !restricted) {
-					result[k] = make([]interface{}, len(mapValues))
+					column = make([]interface{}, len(mapValues))
+					result[k] = column
 					columns = append(columns, k)
 				} else {
 					continue
 				}
 			}
 
-			result[k][idx] = v
+			column[idx] = v
 		}
 	}
 
