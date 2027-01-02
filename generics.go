@@ -861,7 +861,19 @@ func (s setCreateOrUpdateG[T]) handleAssociation(ctx context.Context, base *DB, 
 		joinDB := base.Session(&Session{NewDB: true, Context: ctx}).Model(joinModel)
 
 		// EXISTS owners: owners.pk = join.owner_fk for all owner refs
-		ownersExists := base.Session(&Session{NewDB: true, Context: ctx}).Table(rel.Schema.Table).Select("1")
+		ownersExists := base.Session(&Session{Context: ctx}).Table(rel.Schema.Table).Select("1")
+		if c, ok := ownersExists.Statement.Clauses["WHERE"]; ok {
+			if where, ok := c.Expression.(clause.Where); ok && len(where.Exprs) >= 1 {
+				for _, expr := range where.Exprs {
+					if _, ok := expr.(clause.OrConditions); ok {
+						where.Exprs = []clause.Expression{clause.And(where.Exprs...)}
+						c.Expression = where
+						ownersExists.Statement.Clauses["WHERE"] = c
+						break
+					}
+				}
+			}
+		}
 		for _, ref := range rel.References {
 			if ref.OwnPrimaryKey && ref.PrimaryKey != nil {
 				ownersExists = ownersExists.Where(clause.Eq{
